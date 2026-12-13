@@ -9,7 +9,7 @@
 Установщик и руководство пользователя находятся в разделе
 [**Releases**](https://github.com/Freresk/dekstor-v2/releases/latest).
 
-- `DekstorV2-Setup-2.1.3.exe` — установщик для Windows x64;
+- `DekstorV2-Setup-2.1.4.exe` — установщик для Windows x64;
 - `USER_GUIDE.md` — руководство пользователя;
 - `SHA256SUMS.txt` — контрольные суммы.
 
