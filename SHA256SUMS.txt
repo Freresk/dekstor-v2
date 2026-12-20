@@ -1,1 +1,1 @@
-d625ba279c95ae307f78facd44955e10a4d09c2de52ed82d92872dd1d6191565  DekstorV2-Setup-2.5.3.exe
+49a9a7b49dde897a95a21a3517ad7fc1ac0beeca5a8dadc842d4e290a472639f  DekstorV2-Setup-2.6.0.exe
