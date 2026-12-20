@@ -13,6 +13,9 @@ Dekstor V2 использует следующие открытые компон
 - PyAutoGUI — BSD.
 - pynput — LGPL-3.0.
 - Pillow — HPND.
+- feedparser — BSD-2-Clause.
+- uiautomation — Apache-2.0.
+- comtypes — MIT.
 - keyring — MIT.
 - APScheduler — MIT.
 - SQLite — Public Domain.
