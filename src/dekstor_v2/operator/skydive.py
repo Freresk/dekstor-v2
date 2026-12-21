@@ -99,6 +99,21 @@ def is_guidance_task(task: str) -> bool:
     return True
 
 
+def _valid_window(candidate: Any, active: str) -> str:
+    """Keep a real window title; models sometimes put an element description there."""
+    value = str(candidate or "").strip()
+    if value:
+        try:
+            from .vision import find_window
+
+            if find_window(value) is not None:
+                return value
+        except Exception:
+            pass
+    active_value = str(active or "").strip()
+    return active_value or value
+
+
 _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты видишь снимок ВСЕГО экрана и управляешь компьютером мышью и клавиатурой.
 Ты работаешь по одному действию за шаг: получил экран → вернул одно действие → система выполнила → ты снова видишь экран.
 Твоя задача: {task}
@@ -113,7 +128,7 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 - Для отправки сообщений/удаления/оплаты/опасных действий система сама спросит подтверждение; описывай действие в description.
 - У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот; при просьбе написать сам создаст документ), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, type_text, press_key, vision_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
 - Если приложение ещё открывается — верни wait 1–2 секунды и посмотри снова.
-- Если Word показывает ошибку «Приложению Word не удалось создать рабочий файл. Проверьте переменную среды TEMP»: нажми OK, закрой все окна Word (крестик/Alt+F4), подожди 1–2 с и открой Word заново. Если ошибка повторяется — верни fail с текстом, что проблема в самом Word/TEMP, а не в Агенте.
+- Если Word показывает ошибку «Приложению Word не удалось создать рабочий файл. Проверьте переменную среды TEMP»: нажми OK, закрой все окна Word (крестик/Alt+F4), подожди 1–2 с. Можно открыть Word **через поиск Windows**: key win → wait 1 → type "Word" → key enter → wait 2–3 с (это другой способ запуска, часто без ошибки). Если ошибка повторяется — верни fail с текстом, что проблема в самом Word/TEMP, а не в Агенте.
 - Если задача выполнена — верни done с кратким итогом. Если застрял — fail с причиной.
 - Не более одного действия за шаг. Не работай с банками/паролями/UAC.
 - Отвечай ТОЛЬКО валидным JSON-объектом, без markdown.
@@ -706,19 +721,19 @@ class SkydiveAgent:
             text = pick("text", "value", "content", "string")
             if text is not None:
                 out["text"] = str(text)
-            out["window"] = str(pick("window", "target") or out.get("window") or active or "")
+            out["window"] = _valid_window(pick("window", "target") or out.get("window") or active, active)
         elif tool_name == "press_key":
             key = pick("key", "keys", "combo", "hotkey")
             if key is not None:
                 out["key"] = str(key)
-            out["window"] = str(pick("window", "target") or out.get("window") or active or "")
+            out["window"] = _valid_window(pick("window", "target") or out.get("window") or active, active)
         elif tool_name == "vision_click":
             description = pick("description", "target", "text", "element", "label")
             if not description:
                 description = desc
             if description:
                 out["description"] = str(description)
-            out["window"] = str(pick("window", "target") or out.get("window") or active or "")
+            out["window"] = _valid_window(pick("window", "target") or out.get("window") or active, active)
         elif tool_name.startswith("youtube_"):
             pass
         return out

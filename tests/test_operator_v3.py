@@ -108,22 +108,33 @@ def test_close_app_requires_confirmation():
     assert not evaluate_operator_action("close_app", mode="recommend").allowed
 
 
-def test_discord_toggle_mic_clicks_icon_and_verifies_with_vision(monkeypatch):
+def test_discord_toggle_mic_clicks_icon_and_verifies_by_pixels(monkeypatch, tmp_path):
+    from PIL import Image, ImageDraw
+
     cfg = _config("deepseek")
-    states = iter([False, True])
-    calls = {"ask": 0, "click": 0, "hotkey": 0}
+    calls = {"locate": 0, "click": 0}
+    before_img = tmp_path / "before.png"
+    after_img = tmp_path / "after.png"
+    im = Image.new("RGB", (64, 64), (95, 95, 95))
+    im.save(before_img)
+    im2 = im.copy()
+    ImageDraw.Draw(im2).rectangle((22, 22, 42, 42), fill=(230, 60, 60))
+    im2.save(after_img)
 
     class FakeCV:
         def __init__(self, *a, **k):
             pass
 
-        async def ask(self, question, window=""):
-            calls["ask"] += 1
-            return {"muted": next(states, True), "reason": "test"}
+        async def locate(self, description, window=""):
+            calls["locate"] += 1
+            return {
+                "found": True, "x": 32, "y": 32, "label": "mic", "window": "Discord",
+                "hwnd": 0, "left": 0, "top": 0, "width": 64, "height": 64, "shot": str(before_img),
+            }
 
-        async def click(self, description, window="", **k):
+        async def click_located(self, located, **k):
             calls["click"] += 1
-            return {"found": True, "x": 1, "y": 2, "window": window}
+            return {"found": True, "after_shot": str(after_img)}
 
     monkeypatch.setattr("dekstor_v2.operator.agent.CloudVision", FakeCV)
     op = V3Operator(config_provider=lambda: cfg, deepseek=object(), ollama=None)
@@ -131,10 +142,10 @@ def test_discord_toggle_mic_clicks_icon_and_verifies_with_vision(monkeypatch):
     async def scenario():
         ok, message, details, label = await op._execute("discord_toggle_mic", {"state": "off"})
         assert ok and label == "discord.toggle_mic.vision"
-        assert details["verification"] == "vision_state_after_click"
+        assert details["verification"] == "icon_pixels_after_click"
         assert details["muted"] is True and details["before_muted"] is False
-        assert calls == {"ask": 2, "click": 1, "hotkey": 0}
-        assert "проверено зрением" in message
+        assert calls == {"locate": 1, "click": 1}
+        assert "проверено по иконке" in message
 
     asyncio.run(scenario())
 

@@ -659,6 +659,10 @@ class CloudVision:
 
     async def click(self, description: str, window: str = "", *, double: bool = False) -> dict[str, Any]:
         located = await self.locate(description, window)
+        return await self.click_located(located, double=double)
+
+    async def click_located(self, located: dict[str, Any], *, double: bool = False) -> dict[str, Any]:
+        """Click already-located coordinates (avoids a second vision call)."""
         x = int(located["x"])
         y = int(located["y"])
         hwnd = int(located.get("hwnd") or 0)
@@ -668,7 +672,7 @@ class CloudVision:
         _click_point(int(located["left"]), int(located["top"]), x, y, double=double)
         await asyncio.sleep(0.5)
         try:
-            after = capture_window(window or str(located.get("window") or ""))
+            after = capture_window(str(located.get("window") or ""))
             after_path = str(after.path)
         except Exception:
             after_path = ""

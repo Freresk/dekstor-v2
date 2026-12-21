@@ -445,10 +445,16 @@ class V3Operator:
     async def _discord_toggle_by_mouse(self, kind: str, state: str) -> dict[str, Any]:
         """Toggle Discord mic/deafen by clicking the icon (mouse), not a hotkey.
 
-        User testing on alpha.11 confirmed the Ctrl+Shift+M hotkey is not
-        delivered in this environment, while mouse clicks work.  We click the
-        icon and verify the resulting state with DeepSeek vision.
+        DeepSeek vision was unreliable at reading the icon state: it returned
+        empty JSON, and sometimes claimed a working mic was already muted (so
+        we skipped the click) or claimed it was still on after a successful
+        click (so the old code clicked a second time and undid the mute).
+        State is now read from the actual pixels: Discord's muted icon has a
+        red slash, the normal icon is grey.  Vision is used only to locate the
+        icon coordinates.
         """
+        from PIL import Image
+
         cv = CloudVision(self.deepseek, timeout=12.0)
         is_mic = kind == "mic"
         label = "микрофон" if is_mic else "наушники (deafen)"
@@ -457,62 +463,73 @@ class V3Operator:
             if is_mic
             else "иконка наушников (кнопка Deafen/Undeafen) в левом нижнем углу окна Discord"
         )
-        question = (
-            ("Сейчас в Discord микрофон ВЫКЛЮЧЕН (иконка перечёркнута/красная) или ВКЛЮЧЁН (обычная)? "
-             if is_mic
-             else "Сейчас в Discord наушники (Deafen) ВЫКЛЮЧЕНЫ/заглушены (иконка перечёркнута/красная) или ВКЛЮЧЕНЫ (обычная)? ")
-            + 'Верни JSON: {"muted": true|false, "reason": "кратко"}'
-        )
         want: bool | None = {"off": True, "on": False}.get(state)
 
-        async def read_state() -> bool | None:
+        def icon_muted(shot_path: str | None, x: int, y: int) -> bool | None:
+            """Detect a red slash in a small box around the icon."""
+            if not shot_path:
+                return None
             try:
-                data = await cv.ask(question, window="Discord")
-                value = data.get("muted")
-                if isinstance(value, bool):
-                    return value
-                if isinstance(value, str):
-                    low = value.casefold()
-                    if low in {"true", "yes", "1", "выключен", "выключены", "muted"}:
-                        return True
-                    if low in {"false", "no", "0", "включен", "включены", "unmuted"}:
-                        return False
+                im = Image.open(shot_path).convert("RGB")
+                box = (
+                    max(0, x - 18),
+                    max(0, y - 18),
+                    min(im.width, x + 18),
+                    min(im.height, y + 18),
+                )
+                crop = im.crop(box)
+                total = 0
+                red = 0
+                for r, g, b in crop.getdata():
+                    total += 1
+                    if r > 110 and r > g + 35 and r > b + 35:
+                        red += 1
+                if total == 0:
+                    return None
+                return (red / total) >= 0.02
             except Exception as exc:
-                log.warning("Discord vision state check failed: %s", exc)
-            return None
+                log.warning("Discord icon pixel state failed: %s", exc)
+                return None
 
-        before = await read_state()
+        located = await cv.locate(icon_desc, window="Discord")
+        x = int(located["x"])
+        y = int(located["y"])
+        before = icon_muted(located.get("shot"), x, y)
+        log.info("Discord icon located at (%s,%s); red-pixel muted=%s", x, y, before)
         if want is not None and before is want:
             return {
-                "message": f"Discord: {label} уже {'выключен' if want else 'включён'} (проверено зрением).",
+                "message": f"Discord: {label} уже {'выключен' if want else 'включён'} (по иконке).",
                 "window": "Discord",
                 "muted": before,
-                "verification": "vision_state",
+                "verification": "icon_pixels",
             }
-        await cv.click(icon_desc, window="Discord")
-        await asyncio.sleep(1.4)
-        after = await read_state()
+
+        clicked = await cv.click_located(located)
+        await asyncio.sleep(1.0)
+        after = icon_muted(clicked.get("after_shot") or located.get("shot"), x, y)
         if want is not None and after is not None and after is not want:
-            # First click toggled the wrong way (e.g. initial state read was
-            # wrong). Click once more and verify again.
-            await cv.click(icon_desc, window="Discord")
-            await asyncio.sleep(1.4)
-            after = await read_state()
+            # Icon did not reach the wanted state — click once more and check
+            # again.  (Pixel state is deterministic, so this is not the old
+            # double-click caused by a hallucinated VLM state.)
+            log.info("Discord icon after first click muted=%s, want=%s; clicking once more", after, want)
+            clicked = await cv.click_located(located)
+            await asyncio.sleep(1.0)
+            after = icon_muted(clicked.get("after_shot") or located.get("shot"), x, y)
         if want is not None and after is not None and after is not want:
             raise OperatorVisionError(
                 f"Не удалось {'выключить' if want else 'включить'} {label}: "
-                f"после клика зрение видит состояние {'выключен' if after else 'включён'}."
+                f"после клика иконка остаётся {'перечёркнутой' if after else 'обычной'} — проверьте вручную."
             )
         if after is want and want is not None:
-            message = f"Discord: {label} {'выключен' if want else 'включён'} — нажал иконку мышью, состояние проверено зрением."
+            message = f"Discord: {label} {'выключен' if want else 'включён'} — нажал иконку мышью, состояние проверено по иконке."
         else:
-            message = f"Discord: нажал иконку {label} мышью; состояние зрением не подтверждено — проверьте."
+            message = f"Discord: нажал иконку {label} мышью; состояние по иконке не подтверждено — проверьте."
         return {
             "message": message,
             "window": "Discord",
             "muted": after,
             "before_muted": before,
-            "verification": "vision_state_after_click" if after is not None else "mouse_click",
+            "verification": "icon_pixels_after_click" if after is not None else "mouse_click",
         }
 
     # ------------------------------------------------------------------ run
