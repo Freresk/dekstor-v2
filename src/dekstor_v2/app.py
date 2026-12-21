@@ -37,6 +37,7 @@ from .storage.db import DataStore
 from .ui.controller import AppController
 from .ui.main_window import MainWindow
 from .ui.theme import apply_theme
+from .ui.agent_overlay import install_overlay_dispatcher
 from .ui.tray import TrayIcon
 from .voice.player import AudioPlayer
 from .voice.stt import STTService
@@ -156,6 +157,7 @@ def create_application(argv: list[str] | None = None) -> int:
             hotkeys=hotkeys,
         )
         apply_theme(app, config.general.theme, config.general.accent_color)
+        install_overlay_dispatcher()
         controller = AppController(app, window, tray, ctx)
         app.aboutToQuit.connect(controller.on_about_to_quit)
         app.commitDataRequest.connect(controller.on_session_end)

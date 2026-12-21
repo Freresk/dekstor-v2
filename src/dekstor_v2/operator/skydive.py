@@ -454,14 +454,9 @@ class SkydiveAgent:
         if not self.show_overlay:
             return None
         try:
-            from PySide6.QtWidgets import QApplication
+            from ..ui.agent_overlay import create_agent_overlay
 
-            if QApplication.instance() is None:
-                # e.g. unit tests or a headless/remote-only process
-                return None
-            from ..ui.agent_overlay import AgentOverlay
-
-            return AgentOverlay(task=task)
+            return create_agent_overlay(task)
         except Exception as exc:
             log.warning("Agent overlay unavailable: %s", exc)
             return None

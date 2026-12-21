@@ -441,7 +441,13 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
             # (DSH sandbox DENY delete-child), which caused Word's "не удалось
             # создать рабочий файл. Проверьте переменную среды TEMP".  Launch
             # apps with a clean per-user working directory.
-            subprocess.Popen([launch_target], cwd=str(Path.home()))
+            if low in {"word", "ворд", "excel", "эксель", "notepad", "блокнот"}:
+                # ShellExecute — the same route as a manual Explorer/Start-menu
+                # launch.  Popen of WINWORD.EXE could still trigger Word's
+                # "не удалось создать рабочий файл… TEMP" on some sessions.
+                os.startfile(launch_target)  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen([launch_target], cwd=str(Path.home()))
         except OSError as exc:
             raise OperatorVisionError(f"Не удалось запустить «{raw}»: {exc}") from exc
     deadline = time.time() + timeout

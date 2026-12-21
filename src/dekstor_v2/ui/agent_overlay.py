@@ -1,13 +1,24 @@
-"""Skydive-style on-screen overlay: own pointer, notes, Pause/Stop controls.
+"""Skydive-style on-screen overlay: own pointer, notes, drawings, Pause/Stop.
 
-The canvas is click-through (WindowTransparentForInput) so the user can keep
-working / take over; a small separate topmost control window holds Pause and
-Stop.  The agent loop polls ``paused`` and ``stop_requested``.
+IMPORTANT threading: the V3 Agent loop runs in AsyncRuntime's background
+thread.  Qt widgets must be created and modified only in the GUI (main) thread.
+The first overlay implementation created widgets from the worker; it "worked"
+visually but deadlocked on close — the overlay stayed on screen and the V3
+window became «Не отвечает».  Now:
+
+* AgentOverlay (real QWidgets) lives in the main thread.
+* AgentOverlayProxy is the worker-thread API; it emits signals to the main
+  thread and keeps the tiny shared state (paused/stop/instructions).
+* A dispatcher (created in the main thread) builds the overlay on the GUI thread
+  when the worker asks for one.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
+import threading
+from typing import Any
+
+from PySide6.QtCore import QObject, QPoint, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -69,9 +80,8 @@ class _Canvas(QWidget):
             metrics = painter.fontMetrics()
             box_w = min(max(metrics.horizontalAdvance(text) + 24, 120), 560)
             lines: list[str] = []
-            words_all = text.split()
             current = ""
-            for word in words_all:
+            for word in text.split():
                 candidate = (current + " " + word).strip()
                 if metrics.horizontalAdvance(candidate) > box_w - 24 and current:
                     lines.append(current)
@@ -137,7 +147,7 @@ class _Control(QWidget):
         self.pause_button = QPushButton("Пауза")
         self.stop_button = QPushButton("Стоп")
         self.pause_button.clicked.connect(self._toggle_pause)
-        self.stop_button.clicked.connect(overlay._stop)
+        self.stop_button.clicked.connect(self._stop)
         layout.addWidget(self.status)
         layout.addWidget(self.instruction_edit)
         layout.addWidget(self.add_instruction_button)
@@ -146,13 +156,16 @@ class _Control(QWidget):
         self.adjustSize()
 
     def _toggle_pause(self) -> None:
-        self._overlay.set_paused(not self._overlay.paused, auto=False)
+        self._overlay.user_toggle_pause()
+
+    def _stop(self) -> None:
+        self._overlay.user_stop()
 
     def _submit_instruction(self) -> None:
         text = self.instruction_edit.text().strip()
         if not text:
             return
-        self._overlay.add_instruction(text)
+        self._overlay.user_add_instruction(text)
         self.instruction_edit.clear()
 
     def set_status(self, text: str) -> None:
@@ -164,36 +177,185 @@ class _Control(QWidget):
         self.pause_button.setText("Продолжить" if paused else "Пауза")
 
     def _reposition(self) -> None:
-        screen = QApplication.primaryScreen()
-        if screen is None:
+        primary = QApplication.primaryScreen()
+        if primary is None:
             return
-        geo = screen.geometry()
+        geo = primary.geometry()
         self.move(geo.x() + (geo.width() - self.width()) // 2, geo.y() + 22)
 
 
-class AgentOverlay:
-    """Owns the click-through canvas and the Pause/Stop control window."""
+class AgentOverlayProxy:
+    """Worker-thread API.  All Qt work is emitted as signals to the GUI thread."""
 
-    def __init__(self, task: str = "") -> None:
+    def __init__(self, overlay: "AgentOverlay") -> None:
+        self._overlay = overlay
+        self._lock = threading.Lock()
         self.paused = False
         self.stop_requested = False
         self.pause_auto = False
         self._instructions: list[str] = []
+        overlay.proxy = self
+
+    def set_status(self, text: str) -> None:
+        self._overlay.statusChanged.emit(str(text))
+
+    def set_cursor(self, x: int, y: int) -> None:
+        self._overlay.cursorChanged.emit(int(x), int(y))
+
+    def add_note(self, x: int, y: int, text: str) -> None:
+        self._overlay.noteAdded.emit(int(x), int(y), str(text))
+
+    def add_drawing(self, points: list[list[int]]) -> None:
+        self._overlay.drawingAdded.emit(points)
+
+    def hide_for_capture(self) -> None:
+        self._overlay.hideRequested.emit()
+
+    def show_after_capture(self) -> None:
+        self._overlay.showRequested.emit()
+
+    def close(self) -> None:
+        self._overlay.closeRequested.emit()
+
+    def set_paused(self, paused: bool, reason: str = "", *, auto: bool = False) -> None:
+        self.paused = bool(paused)
+        self.pause_auto = bool(paused and auto)
+        self._overlay.pausedVisual.emit(self.paused)
+        if reason:
+            self.set_status(reason)
+
+    def add_instruction(self, text: str) -> None:
+        text = str(text or "").strip()
+        if not text:
+            return
+        with self._lock:
+            self._instructions.append(text)
+        self.paused = True
+        self.pause_auto = False
+        self._overlay.pausedVisual.emit(True)
+        self.set_status("Указание принято — нажмите «Продолжить»")
+
+    def take_instructions(self) -> list[str]:
+        with self._lock:
+            items = list(self._instructions)
+            self._instructions.clear()
+        return items
+
+
+class AgentOverlay(QObject):
+    """Real main-thread overlay (canvas + Pause/Stop control)."""
+
+    statusChanged = Signal(str)
+    cursorChanged = Signal(int, int)
+    noteAdded = Signal(int, int, str)
+    drawingAdded = Signal(object)
+    hideRequested = Signal()
+    showRequested = Signal()
+    closeRequested = Signal()
+    pausedVisual = Signal(bool)
+
+    def __init__(self, task: str = "") -> None:
+        super().__init__()
+        self.proxy: AgentOverlayProxy | None = None
         self._task = task
         self._canvas = _Canvas()
         self._control = _Control(self)
-        self._timer = QTimer(self._control)
+        self._timer = QTimer(self)
         self._timer.setInterval(120)
         self._timer.timeout.connect(self._reposition)
+        self.statusChanged.connect(self._on_status)
+        self.cursorChanged.connect(self._on_cursor)
+        self.noteAdded.connect(self._on_note)
+        self.drawingAdded.connect(self._on_drawing)
+        self.hideRequested.connect(self._on_hide)
+        self.showRequested.connect(self._on_show)
+        self.closeRequested.connect(self._on_close)
+        self.pausedVisual.connect(self._on_paused_visual)
         self._reposition()
         self._show()
 
+    # ---- UI-thread slots ----
+    def _on_status(self, text: str) -> None:
+        self._control.set_status(text)
+        self._reposition()
+
+    def _on_cursor(self, x: int, y: int) -> None:
+        self._canvas.pointer = (x - self._canvas.x(), y - self._canvas.y())
+        self._canvas.update()
+
+    def _on_note(self, x: int, y: int, text: str) -> None:
+        self._canvas.notes.append((x - self._canvas.x(), y - self._canvas.y(), text))
+        self._canvas.update()
+
+    def _on_drawing(self, points: Any) -> None:
+        local = [
+            (int(p[0]) - self._canvas.x(), int(p[1]) - self._canvas.y())
+            for p in (points or [])
+            if isinstance(p, (list, tuple)) and len(p) >= 2
+        ]
+        if len(local) >= 2:
+            self._canvas.drawings.append(local)
+            self._canvas.update()
+
+    def _on_hide(self) -> None:
+        self._canvas.hide()
+        self._control.hide()
+
+    def _on_show(self) -> None:
+        self._canvas.setGeometry(_virtual_rect())
+        self._canvas.show()
+        self._control.show()
+
+    def _on_paused_visual(self, paused: bool) -> None:
+        self._control.set_paused(paused)
+        if paused:
+            self._canvas.pointer = None
+            self._canvas.update()
+
+    def _on_close(self) -> None:
+        try:
+            self._timer.stop()
+            self._canvas.close()
+            self._control.close()
+            self._canvas.deleteLater()
+            self._control.deleteLater()
+            self.deleteLater()
+        except Exception:
+            pass
+
+    # ---- buttons (GUI thread) ----
+    def user_toggle_pause(self) -> None:
+        proxy = self.proxy
+        if proxy is None:
+            return
+        new_state = not proxy.paused
+        proxy.paused = new_state
+        proxy.pause_auto = False
+        self.pausedVisual.emit(new_state)
+        self._control.set_status("Пауза — нажмите «Продолжить» или «Стоп»" if new_state else "Продолжаю…")
+
+    def user_stop(self) -> None:
+        proxy = self.proxy
+        if proxy is not None:
+            proxy.stop_requested = True
+            proxy.paused = False
+            proxy.pause_auto = False
+        self.pausedVisual.emit(False)
+        self._control.set_status("Останавливаюсь…")
+
+    def user_add_instruction(self, text: str) -> None:
+        proxy = self.proxy
+        if proxy is None:
+            return
+        proxy.add_instruction(text)
+        self._control.set_status("Указание принято — нажмите «Продолжить»")
+
     def _reposition(self) -> None:
         self._canvas.setGeometry(_virtual_rect())
-        screen = QApplication.primaryScreen()
-        if screen is None:
+        primary = QApplication.primaryScreen()
+        if primary is None:
             return
-        geo = screen.geometry()
+        geo = primary.geometry()
         self._control.adjustSize()
         self._control.move(geo.x() + (geo.width() - self._control.width()) // 2, geo.y() + 22)
 
@@ -202,78 +364,60 @@ class AgentOverlay:
         self._control.show()
         self._timer.start()
 
-    def hide_for_capture(self) -> None:
-        self._canvas.hide()
-        self._control.hide()
 
-    def show_after_capture(self) -> None:
-        self._canvas.setGeometry(_virtual_rect())
-        self._canvas.show()
-        self._control.show()
+class _OverlayDispatcher(QObject):
+    """Created in the GUI thread; builds overlays there for the worker."""
 
-    def set_status(self, text: str) -> None:
-        self._control.set_status(text)
-        self._reposition()
+    createRequested = Signal(str)
 
-    def set_cursor(self, x: int, y: int) -> None:
-        self._canvas.pointer = (int(x) - self._canvas.x(), int(y) - self._canvas.y())
-        self._canvas.update()
+    def __init__(self) -> None:
+        super().__init__()
+        self.createRequested.connect(self._create, Qt.ConnectionType.QueuedConnection)
+        self._event = threading.Event()
+        self._result: AgentOverlayProxy | None = None
 
-    def add_note(self, x: int, y: int, text: str) -> None:
-        self._canvas.notes.append(
-            (int(x) - self._canvas.x(), int(y) - self._canvas.y(), str(text))
-        )
-        self._canvas.update()
-
-    def add_drawing(self, points: list[list[int]]) -> None:
-        local = [
-            (int(p[0]) - self._canvas.x(), int(p[1]) - self._canvas.y())
-            for p in points
-            if isinstance(p, (list, tuple)) and len(p) >= 2
-        ]
-        if len(local) >= 2:
-            self._canvas.drawings.append(local)
-            self._canvas.update()
-        self._canvas.update()
-
-    def clear_notes(self) -> None:
-        self._canvas.notes.clear()
-        self._canvas.drawings.clear()
-        self._canvas.update()
-
-    def set_paused(self, paused: bool, reason: str = "", *, auto: bool = False) -> None:
-        self.paused = bool(paused)
-        self.pause_auto = bool(paused and auto)
-        self._control.set_paused(self.paused)
-        if reason:
-            self.set_status(reason)
-        if self.paused:
-            self._canvas.pointer = None
-            self._canvas.update()
-
-    def add_instruction(self, text: str) -> None:
-        text = str(text or "").strip()
-        if not text:
-            return
-        self._instructions.append(text)
-        self.set_paused(True, "Указание принято — нажмите «Продолжить»", auto=False)
-
-    def take_instructions(self) -> list[str]:
-        items = list(self._instructions)
-        self._instructions.clear()
-        return items
-
-    def _stop(self) -> None:
-        self.stop_requested = True
-        self.paused = False
-        self.pause_auto = False
-        self._control.set_paused(False)
-        self.set_status("Останавливаюсь…")
-
-    def close(self) -> None:
+    def _create(self, task: str) -> None:
         try:
-            self._timer.stop()
-            self._canvas.close()
-            self._control.close()
+            overlay = AgentOverlay(task=task)
+            self._result = AgentOverlayProxy(overlay)
         except Exception:
-            pass
+            self._result = None
+        finally:
+            self._event.set()
+
+    def create(self, task: str) -> AgentOverlayProxy | None:
+        app = QApplication.instance()
+        if app is None:
+            return None
+        if QThread.currentThread() is app.thread():
+            # Tests/offscreen: called on the GUI thread directly.
+            try:
+                overlay = AgentOverlay(task=task)
+                return AgentOverlayProxy(overlay)
+            except Exception:
+                return None
+        self._event.clear()
+        self._result = None
+        self.createRequested.emit(task)
+        if not self._event.wait(8.0):
+            return None
+        return self._result
+
+
+_DISPATCHER: _OverlayDispatcher | None = None
+
+
+def install_overlay_dispatcher() -> None:
+    """Call once from the GUI thread at app startup."""
+    global _DISPATCHER
+    if QApplication.instance() is None:
+        return
+    if _DISPATCHER is None:
+        _DISPATCHER = _OverlayDispatcher()
+
+
+def create_agent_overlay(task: str) -> AgentOverlayProxy | None:
+    """Worker-thread safe: create the overlay on the GUI thread."""
+    if _DISPATCHER is None:
+        return None
+    return _DISPATCHER.create(task)
