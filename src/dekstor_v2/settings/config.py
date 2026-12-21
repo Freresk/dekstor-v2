@@ -214,8 +214,8 @@ class OperatorConfig(_Section):
     agent_default: bool = True
     agent_action_speed: Literal["deliberate", "balanced", "fast"] = "balanced"
     agent_custom_instructions: str = ""
-    agent_max_steps: int = Field(default=12, ge=1, le=20)
-    agent_max_seconds: float = Field(default=180.0, ge=30.0, le=300.0)
+    agent_max_steps: int = Field(default=16, ge=1, le=20)
+    agent_max_seconds: float = Field(default=240.0, ge=30.0, le=300.0)
     browser_profile: str = ""
     discord_mute_hotkey: str = "ctrl+shift+m"
     discord_deafen_hotkey: str = "ctrl+shift+d"

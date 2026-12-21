@@ -48,11 +48,11 @@ _SYSTEM_ACTIONS = {
 _FORBIDDEN_SKILLS = {"shell", "terminal", "registry", "uac", "format", "shutdown", "restart"}
 
 _RISKY_CLICK_WORDS = (
-    "удал", "формат", "выключ", "заверш", "закрой", "закрыть", "отправ", "купить",
-    "оплат", "перевед", "подтверд", "разреш", "установ", "обнов", "выход", "сброс",
-    "очист", "сохран", "запис", "drop", "delete", "remove", "send", "buy", "pay",
-    "shutdown", "format", "confirm", "uninstall", "close", "exit", "logout",
-    "factory", "reset", "save",
+    "удал", "формат", "выключ", "заверш", "отправ", "купить",
+    "оплат", "перевед", "подтверд", "разреш", "установ", "обнов", "сброс",
+    "очист", "drop", "delete", "remove", "send", "buy", "pay",
+    "shutdown", "format", "confirm", "uninstall", "logout",
+    "factory", "reset",
 )
 
 _CHAT_WINDOW_WORDS = (
@@ -61,8 +61,11 @@ _CHAT_WINDOW_WORDS = (
 )
 
 _DANGEROUS_KEYS = {
-    "alt+f4", "ctrl+w", "ctrl+s", "ctrl+q", "ctrl+shift+w", "ctrl+shift+s",
-    "ctrl+tab", "alt+tab", "ctrl+z", "ctrl+y",
+    # Saving (ctrl+s/ctrl+shift+s), undo/redo and window switching are normal
+    # reversible work steps — real alpha.26 tests were blocked by confirmations
+    # on Ctrl+S and Alt+Tab while saving a Word document.  Only closing/leaving
+    # the app without saving still asks.
+    "alt+f4", "ctrl+w", "ctrl+q", "ctrl+shift+w",
 }
 _FORBIDDEN_KEYS = {
     "win+r", "win+x", "win+l", "win+e", "ctrl+shift+esc", "ctrl+alt+delete",

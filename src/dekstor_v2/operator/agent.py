@@ -32,6 +32,7 @@ from .vision import (
     guard_window,
     open_app_by_name,
     press_key_in_window,
+    reveal_window,
     type_text_in_window,
 )
 
@@ -493,7 +494,31 @@ class V3Operator:
                 log.warning("Discord icon pixel state failed: %s", exc)
                 return None
 
-        located = await cv.locate(icon_desc, window="Discord")
+        # Discord hides to tray when closed: reveal the existing window first
+        # so the icon can be located, clicked and verified.
+        try:
+            await asyncio.to_thread(reveal_window, "Discord")
+            await asyncio.sleep(0.8)
+        except Exception as exc:
+            log.debug("Discord reveal failed: %s", exc)
+        try:
+            located = await cv.locate(icon_desc, window="Discord")
+        except Exception as exc:
+            # Window still unavailable: the global hotkey via SendInput may
+            # still toggle the mic, but we cannot verify it by pixels.
+            hotkey = "ctrl+shift+m" if is_mic else "ctrl+shift+d"
+            log.warning("Discord window unavailable for icon check (%s); sending SendInput %s", exc, hotkey)
+            await asyncio.to_thread(send_key_combo, hotkey)
+            await asyncio.sleep(1.0)
+            return {
+                "message": (
+                    f"Discord: окно не удалось показать; отправил {hotkey} через SendInput — "
+                    "проверьте микрофон вручную."
+                ),
+                "window": "Discord",
+                "muted": None,
+                "verification": "hotkey_only",
+            }
         x = int(located["x"])
         y = int(located["y"])
         before = icon_muted(located.get("shot"), x, y)
@@ -809,8 +834,8 @@ class V3Operator:
 
         agent = SkydiveAgent(
             self.deepseek,
-            max_steps=int(getattr(op, "agent_max_steps", 12) or 12),
-            max_seconds=int(getattr(op, "agent_max_seconds", 180) or 180),
+            max_steps=int(getattr(op, "agent_max_steps", 16) or 16),
+            max_seconds=int(getattr(op, "agent_max_seconds", 240) or 240),
             action_speed=str(getattr(op, "agent_action_speed", "balanced") or "balanced"),
             custom_instructions=str(getattr(op, "agent_custom_instructions", "") or ""),
             tool_executor=_tool_executor,

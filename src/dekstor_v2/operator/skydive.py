@@ -130,6 +130,7 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 - У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот; при просьбе написать сам создаст документ), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, type_text, press_key, vision_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
 - Если приложение ещё открывается — верни wait 1–2 секунды и посмотри снова.
 - После успешного ввода текста не исправляй регистр/мелкие детали без просьбы — сразу верни done, чтобы не тратить шаги.
+- Для сохранения: key ctrl+s → подожди 1–2 с. Если открылся диалог «Сохранить как» — выбери папку (например, Рабочий стол), при необходимости введи имя и один раз нажми «Сохранить». После сохранения сразу done; не повторяй Ctrl+S и клики по «Сохранить» много раз.
 - Если Word показывает ошибку «Приложению Word не удалось создать рабочий файл. Проверьте переменную среды TEMP»: нажми OK, закрой все окна Word (крестик/Alt+F4), подожди 1–2 с. Можно открыть Word **через поиск Windows**: key win → wait 1 → type "Word" → key enter → wait 2–3 с (это другой способ запуска, часто без ошибки). Если ошибка повторяется — верни fail с текстом, что проблема в самом Word/TEMP, а не в Агенте.
 - Если задача выполнена — верни done с кратким итогом. Если застрял — fail с причиной.
 - Не более одного действия за шаг. Не работай с банками/паролями/UAC.
@@ -168,8 +169,8 @@ class SkydiveAgent:
         self,
         deepseek: Any,
         *,
-        max_steps: int = 12,
-        max_seconds: int = 180,
+        max_steps: int = 16,
+        max_seconds: int = 240,
         show_overlay: bool = True,
         action_speed: str = "balanced",
         custom_instructions: str = "",

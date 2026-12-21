@@ -73,7 +73,11 @@ def test_discord_mic_icon_click_has_no_confirmation():
     risky = evaluate_operator_action("vision_click", description="кнопка Удалить")
     assert risky.allowed and risky.needs_confirmation
     save = evaluate_operator_action("vision_click", description="кнопка Сохранить")
-    assert save.allowed and save.needs_confirmation
+    assert save.allowed and not save.needs_confirmation
+    assert evaluate_operator_action("press_key", description="ctrl+s", window="Word").allowed
+    assert not evaluate_operator_action("press_key", description="ctrl+s", window="Word").needs_confirmation
+    assert evaluate_operator_action("press_key", description="alt+tab", window="Word").allowed
+    assert evaluate_operator_action("vision_click", description="кнопка Сохранить как").allowed
     assert not evaluate_operator_action(
         "vision_click", mode="recommend", description="иконка микрофона"
     ).allowed

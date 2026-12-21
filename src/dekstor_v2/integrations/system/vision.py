@@ -148,6 +148,58 @@ def find_window(title: str) -> tuple[int, str] | None:
     return int(hwnd), text
 
 
+def reveal_window(title: str) -> tuple[int, str] | None:
+    """Show a running app even if its window is hidden in the tray/minimized.
+
+    Discord's close button hides the main window, so find_window() (visible
+    windows only) returned None and open_app() launched a second process that
+    never showed a window.  Restoring the existing hidden window is instant.
+    """
+    try:
+        import win32con
+        import win32gui
+    except Exception:
+        return None
+    wanted = (title or "").strip().casefold()
+    if not wanted:
+        return None
+    matches: list[tuple[int, str, int]] = []
+
+    def _callback(hwnd, _extra) -> None:
+        try:
+            text = str(win32gui.GetWindowText(hwnd) or "").strip()
+            low = text.casefold()
+            if not text or wanted not in low:
+                return
+            if "overlay" in low or "input trap" in low or "hardwaremonitor" in low:
+                return
+            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+            area = max(0, right - left) * max(0, bottom - top)
+            if area < 10000:
+                return
+            matches.append((hwnd, text, area))
+        except Exception:
+            return
+
+    win32gui.EnumWindows(_callback, None)
+    if not matches:
+        return None
+    matches.sort(key=lambda item: (item[2], item[1].casefold() != wanted), reverse=True)
+    hwnd, text, _area = matches[0]
+    try:
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+    except Exception:
+        return None
+    for action in (win32gui.BringWindowToTop, win32gui.SetForegroundWindow):
+        try:
+            action(hwnd)
+        except Exception:
+            pass
+    return int(hwnd), text
+
+
 def _grab_window_image(hwnd: int, left: int, top: int, right: int, bottom: int):
     """Capture the window itself (PrintWindow) so occluding apps are not seen."""
     from PIL import Image, ImageGrab

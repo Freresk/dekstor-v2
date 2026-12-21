@@ -20,7 +20,7 @@ from typing import Any, Callable
 import pyautogui
 
 from ..integrations.system.vision import VisionError as LocalVisionError
-from ..integrations.system.vision import capture_window, find_window
+from ..integrations.system.vision import capture_window, find_window, reveal_window
 from ..integrations.system.desktop import DesktopShortcutService
 
 log = logging.getLogger(__name__)
@@ -391,6 +391,17 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
     raw = (name or "").strip().strip('"')
     if not raw:
         raise OperatorVisionError("Не указано приложение.")
+    try:
+        existing = await asyncio.to_thread(reveal_window, raw)
+    except Exception:
+        existing = None
+    if existing is not None:
+        return {
+            "name": raw,
+            "title": existing[1],
+            "message": f"Окно «{existing[1]}» уже открыто — показал его.",
+            "already_running": True,
+        }
     low = raw.casefold().replace("ё", "е")
     launch_target = ""
     keywords: list[str] = []
