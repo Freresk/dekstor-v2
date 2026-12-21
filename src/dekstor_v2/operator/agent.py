@@ -26,6 +26,7 @@ from .vision import (
     LocalVision,
     OperatorVisionError,
     guard_window,
+    open_app_by_name,
     press_key_in_window,
     type_text_in_window,
 )
@@ -289,6 +290,13 @@ class V3Operator:
             found = await press_key_in_window(key, window=window)
             message = f"Нажал {key} в окне «{found.get('window') or window}»."
             return True, message, dict(found), "key.press"
+        if action == "open_app":
+            name = str(args.get("name") or "").strip()
+            if not name:
+                raise OperatorVisionError("Не указано приложение.")
+            found = await open_app_by_name(name)
+            message = f"Открыл «{name}» — окно «{found.get('window')}»."
+            return True, message, dict(found), "app.open"
         raise RuntimeError(f"Навык «{action}» не реализован в alpha.")
 
     # ------------------------------------------------------------------ run
@@ -336,6 +344,82 @@ class V3Operator:
                 result.success = False
                 result.message = reason
                 result.steps.append("unsupported")
+                return result
+            if action == "sequence":
+                steps = args.get("steps") or []
+                if not isinstance(steps, list) or not steps:
+                    result.success = False
+                    result.message = "Планировщик вернул пустую последовательность шагов."
+                    result.steps.append("sequence:empty")
+                    return result
+                max_steps = int(getattr(op, "max_steps", 6) or 6)
+                messages: list[str] = []
+                all_ok = True
+                for index, step in enumerate(steps[:max_steps]):
+                    step_action = str(step.get("action") or "")
+                    step_args = dict(step.get("args") or {})
+                    decision = evaluate_operator_action(
+                        step_action,
+                        mode=mode,
+                        description=(
+                            str(step_args.get("key") or "")
+                            if step_action == "press_key"
+                            else str(step_args.get("description") or "")
+                        ),
+                        window=str(step_args.get("window") or ""),
+                    )
+                    if not decision.allowed:
+                        all_ok = False
+                        messages.append(
+                            f"Шаг {index + 1} запрещён: {decision.reason}"
+                        )
+                        result.steps.append("policy:deny")
+                        break
+                    if decision.needs_confirmation:
+                        if confirm is None:
+                            all_ok = False
+                            messages.append(f"Шаг {index + 1}: требуется подтверждение, но оно недоступно.")
+                            result.steps.append("policy:confirm-unavailable")
+                            break
+                        approved = await confirm(
+                            "Подтвердите шаг ИИ-оператора",
+                            f"Шаг {index + 1}/{len(steps)}: "
+                            + action_description(step_action, step_args)
+                            + "?",
+                        )
+                        if not approved:
+                            all_ok = False
+                            messages.append("Действие отменено пользователем.")
+                            result.steps.append("policy:cancelled")
+                            break
+                        result.steps.append("policy:confirmed")
+                    log.info(
+                        "V3 operator sequence step %d/%d action=%s args=%s provider=%s",
+                        index + 1, len(steps), step_action, step_args, planner,
+                    )
+                    try:
+                        ok, msg, details, step_label = await self._execute(
+                            step_action, step_args, confirm=confirm
+                        )
+                    except (BrowserError, ProfileError, OperatorVisionError) as exc:
+                        all_ok = False
+                        messages.append(
+                            f"Шаг {index + 1} ({action_description(step_action, step_args)}): {exc}"
+                        )
+                        result.steps.append("sequence:failed")
+                        break
+                    result.steps.append(step_label)
+                    result.details.setdefault("sequence", []).append(
+                        {"action": step_action, "success": bool(ok), "message": msg}
+                    )
+                    messages.append(f"{index + 1}. {msg}")
+                    if not ok:
+                        all_ok = False
+                        break
+                result.success = all_ok
+                result.message = "\n".join(messages) or (
+                    "Последовательность выполнена." if all_ok else "Последовательность не выполнена."
+                )
                 return result
 
             decision: PolicyDecision = evaluate_operator_action(

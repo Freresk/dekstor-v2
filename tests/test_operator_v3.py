@@ -90,6 +90,56 @@ def test_press_key_policy_and_plan():
     assert not evaluate_operator_action("press_key", description="win+r", window="Word").allowed
 
 
+def test_sequence_plan_validation():
+    plan = parse_plan(
+        '{"action":"sequence","args":{"steps":['
+        '{"action":"open_app","args":{"name":"Word"}},'
+        '{"action":"press_key","args":{"key":"ctrl+n","window":"Word"}},'
+        '{"action":"type_text","args":{"text":"привет","window":"Word"}}]}}'
+    )
+    assert plan["action"] == "sequence" and len(plan["args"]["steps"]) == 3
+    for bad in (
+        '{"action":"sequence","args":{"steps":[]}}',
+        '{"action":"sequence","args":{"steps":[{"action":"shutdown"}]}}',
+        '{"action":"sequence","args":{"steps":[{"action":"sequence","args":{"steps":[]}}]}}',
+    ):
+        try:
+            parse_plan(bad)
+        except PlanError:
+            pass
+        else:
+            raise AssertionError(f"PlanError expected for {bad}")
+
+
+def test_sequence_executes_steps_in_order():
+    cfg = _config("deepseek")
+
+    class FakeDeepSeek:
+        async def complete(self, *a, **k):
+            return (
+                '{"action":"sequence","args":{"steps":['
+                '{"action":"open_app","args":{"name":"Word"}},'
+                '{"action":"press_key","args":{"key":"ctrl+n","window":"Word"}},'
+                '{"action":"type_text","args":{"text":"привет","window":"Word"}}]}}'
+            )
+
+    async def scenario():
+        op = V3Operator(config_provider=lambda: cfg, deepseek=FakeDeepSeek(), ollama=None)
+        seen = []
+
+        async def fake_execute(action, args, *, confirm=None):
+            seen.append(action)
+            return True, f"ok:{action}", {}, f"step.{action}"
+
+        op._execute = fake_execute
+        result = await op.run("открой Word, создай документ и напиши привет")
+        assert result.success and seen == ["open_app", "press_key", "type_text"]
+        assert "ok:type_text" in result.message
+        assert result.steps == ["plan:sequence", "step.open_app", "step.press_key", "step.type_text"]
+
+    asyncio.run(scenario())
+
+
 def test_planner_fallback_reference_phrases():
     case = fallback_plan("Декстер, найди в поиске доктор дум lordfilm и открой первый сайт")
     assert case == {"action": "web_search_open_first", "args": {"query": "доктор дум lordfilm"}}

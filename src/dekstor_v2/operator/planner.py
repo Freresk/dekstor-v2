@@ -12,6 +12,8 @@ import re
 from typing import Any
 
 PLAN_ACTIONS = {
+    "sequence",
+    "open_app",
     "browser_search",
     "web_search_open_first",
     "browser_open_result",
@@ -30,6 +32,7 @@ PLAN_ACTIONS = {
 }
 
 SKILLS_PROMPT = """Доступные навыки (выбери РОВНО один):
+0. sequence {"steps": [{"action": "open_app", "args": {"name": "Word"}}, {"action": "press_key", "args": {"key": "ctrl+n", "window": "Word"}}, {"action": "type_text", "args": {"text": "...", "window": "Word"}}]} — выполнить несколько шагов по порядку (до 6). Используй для явных многошаговых задач: Word/Excel (открыть → создать документ → ввести текст), браузер + клик и т.п. В steps нельзя вкладывать sequence/clarify/chat/unsupported.
 1. web_search_open_first {"query": "...", "engine": "google|yandex"} — найти в поиске и открыть ПЕРВЫЙ органический результат. Используй для «найди в поиске X и открой первый сайт/ссылку».
 2. browser_search {"query": "...", "engine": "google|yandex"} — просто открыть результаты поиска, ничего не нажимая.
 3. browser_open_result {"index": 1..10} — открыть N-й органический результат на УЖЕ открытой странице выдачи. Используй для «открой третью ссылку/второй результат».
@@ -42,9 +45,10 @@ SKILLS_PROMPT = """Доступные навыки (выбери РОВНО од
 10. vision_click {"description": "...", "window": "...", "double": false} — найти на скриншоте окна видимый элемент (иконку, кнопку, поле) и нажать его. Используй для произвольных приложений/игр, когда нет специализированного навыка: например, «нажми иконку микрофона в Discord», «нажми кнопку Настройки в приложении». window — часть заголовка окна; если не уверен — оставь пустым (активное окно). double=true — двойной клик (например, плитка «Новый документ» Word или «Пустая книга» Excel на стартовом экране). Не используй для выключения ПК, банков, паролей, удаления файлов и других опасных действий.
 11. type_text {"text": "...", "window": "..."} — ввести текст в сфокусированное поле/документ указанного окна (Word, Excel, Блокнот и т.п.), без нажатия Enter. Для Word/Excel после открытия пустого документа можно ввести текст. Не используй для паролей и переписки без необходимости; в окнах переписки policy потребует подтверждение.
 12. press_key {"key": "enter|esc|tab|ctrl+s|alt+f4|...", "window": "..."} — нажать клавишу или комбинацию в окне. Enter после выбора плитки шаблона Word/Excel; Esc — закрыть меню/диалог. Опасные/системные комбинации (alt+f4, ctrl+s, win+r и т.п.) требуют подтверждения или запрещены.
-13. clarify {"question": "..."} — задать уточняющий вопрос, если запрос непонятен или неоднозначен.
-14. chat {"answer": "..."} — коротко ответить, если пользователь просто задал вопрос, а не просил действие.
-15. unsupported {"reason": "..."} — если навыка пока нет или действие опасно/запрещено.
+13. open_app {"name": "Word|Excel|Блокнот|..."} — открыть приложение по имени/ярлыку и дождаться окна. Для Word/Excel используй open_app → press_key ctrl+n (или vision_click плитки) → type_text.
+14. clarify {"question": "..."} — задать уточняющий вопрос, если запрос непонятен или неоднозначен.
+15. chat {"answer": "..."} — коротко ответить, если пользователь просто задал вопрос, а не просил действие.
+16. unsupported {"reason": "..."} — если навыка пока нет или действие опасно/запрещено.
 
 Правила:
 - Отвечай ТОЛЬКО валидным JSON-объектом без markdown и пояснений: {"action": "...", "args": {...}}.
@@ -59,7 +63,8 @@ SKILLS_PROMPT = """Доступные навыки (выбери РОВНО од
 - Если после выбора плитки Word/Excel документ не открылся, нажми Enter: {"action":"press_key","args":{"key":"enter","window":"Word"}}.
 - Если описание элемента содержит опасное действие (удалить, отправить, оплатить, выключить, подтвердить, установить) — policy потребует подтверждение пользователя; не обходи это.
 - Ты не выполняешь выключение/перезагрузку/форматирование и другие системные/опасные действия: для них верни unsupported или clarify.
-- Если задача многошаговая и не покрывается одним навыком — верни unsupported с причиной (не выдумывай недоступные шаги).
+- Для явных многошаговых задач Word/Excel используй sequence. Пример «открой Word, создай новый документ и напиши привет»: {"action":"sequence","args":{"steps":[{"action":"open_app","args":{"name":"Word"}},{"action":"press_key","args":{"key":"ctrl+n","window":"Word"}},{"action":"type_text","args":{"text":"привет","window":"Word"}}]}}. Если Ctrl+N не сработал, допустим vision_click с double=true по плитке «Новый документ». Не добавляй закрытие/сохранение без просьбы.
+- Если задача многошаговая и не покрывается sequence/одним навыком — верни unsupported с причиной.
 - Контекст: управляемый браузер Chrome с отдельным профилем; он не трогает основной Chrome.
 """
 
@@ -117,6 +122,26 @@ def parse_plan(raw: str) -> dict[str, Any]:
     args = data.get("args")
     if not isinstance(args, dict):
         args = {}
+    if action == "sequence":
+        steps = args.get("steps") if args.get("steps") is not None else data.get("steps")
+        if not isinstance(steps, list) or not steps:
+            raise PlanError("sequence требует непустой список steps.")
+        if len(steps) > 6:
+            raise PlanError("sequence: максимум 6 шагов.")
+        normalized: list[dict[str, Any]] = []
+        for item in steps:
+            if not isinstance(item, dict):
+                raise PlanError("sequence: шаг должен быть объектом.")
+            step_action = str(item.get("action") or "").strip()
+            if step_action not in PLAN_ACTIONS or step_action in {
+                "sequence", "clarify", "chat", "unsupported"
+            }:
+                raise PlanError(f"sequence: недопустимый шаг «{step_action}».")
+            step_args = item.get("args")
+            if not isinstance(step_args, dict):
+                step_args = {}
+            normalized.append({"action": step_action, "args": step_args})
+        args = {"steps": normalized}
     return {"action": action, "args": args}
 
 
@@ -200,6 +225,17 @@ def fallback_plan(goal: str) -> dict[str, Any] | None:
 
 
 def action_description(action: str, args: dict[str, Any]) -> str:
+    if action == "sequence":
+        steps = args.get("steps") or []
+        if isinstance(steps, list):
+            return "последовательно: " + "; ".join(
+                action_description(str(s.get("action") or ""), dict(s.get("args") or {}))
+                for s in steps
+                if isinstance(s, dict)
+            )
+        return "последовательность шагов"
+    if action == "open_app":
+        return f"открыть приложение «{args.get('name', '')}»"
     if action == "browser_search":
         return f"открыть поиск: {args.get('query', '')}"
     if action == "web_search_open_first":

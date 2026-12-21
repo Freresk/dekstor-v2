@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
+import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -19,6 +21,7 @@ import pyautogui
 
 from ..integrations.system.vision import VisionError as LocalVisionError
 from ..integrations.system.vision import capture_window, find_window
+from ..integrations.system.desktop import DesktopShortcutService
 
 log = logging.getLogger(__name__)
 
@@ -188,6 +191,108 @@ async def press_key_in_window(key: str, window: str = "") -> dict[str, Any]:
     except Exception as exc:
         raise OperatorVisionError(f"Не удалось нажать {key}: {exc}") from exc
     return {"window": title, "key": combo, "verification": "key_pressed"}
+
+
+_KNOWN_APPS: dict[str, tuple[list[str], list[str]]] = {
+    "word": (
+        [r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE",
+         r"C:\Program Files (x86)\Microsoft Office\root\Office16\WINWORD.EXE"],
+        ["word", "документ"],
+    ),
+    "ворд": (
+        [r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE",
+         r"C:\Program Files (x86)\Microsoft Office\root\Office16\WINWORD.EXE"],
+        ["word", "документ"],
+    ),
+    "excel": (
+        [r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE",
+         r"C:\Program Files (x86)\Microsoft Office\root\Office16\EXCEL.EXE"],
+        ["excel", "книга"],
+    ),
+    "эксель": (
+        [r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE",
+         r"C:\Program Files (x86)\Microsoft Office\root\Office16\EXCEL.EXE"],
+        ["excel", "книга"],
+    ),
+    "notepad": (["notepad.exe"], ["блокнот", "notepad"]),
+    "блокнот": (["notepad.exe"], ["блокнот", "notepad"]),
+}
+
+
+async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
+    """Open an application by known exe, desktop shortcut or Start Menu shortcut."""
+    raw = (name or "").strip().strip('"')
+    if not raw:
+        raise OperatorVisionError("Не указано приложение.")
+    low = raw.casefold().replace("ё", "е")
+    launch_target = ""
+    keywords: list[str] = []
+    known = _KNOWN_APPS.get(low)
+    if known is not None:
+        for candidate in known[0]:
+            if candidate.endswith(".exe") and "\\" not in candidate:
+                # e.g. notepad.exe from PATH
+                import shutil
+
+                resolved = shutil.which(candidate)
+                if resolved:
+                    launch_target = resolved
+                    break
+            elif Path(candidate).is_file():
+                launch_target = candidate
+                break
+        if not launch_target:
+            raise OperatorVisionError(f"Приложение «{raw}» не найдено на этом ПК.")
+        keywords = list(known[1])
+    if not launch_target:
+        shortcuts = DesktopShortcutService()
+        shortcut = shortcuts.find(raw)
+        if shortcut is None:
+            # Also look in the user's and common Start Menu folders.
+            dirs: list[Path] = []
+            for base in (os.environ.get("APPDATA"), os.environ.get("ProgramData")):
+                if base:
+                    path = Path(base) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+                    if path.is_dir():
+                        dirs.append(path)
+            if dirs:
+                start_menu = DesktopShortcutService(dirs)
+                shortcut = start_menu.find(raw)
+        if shortcut is not None:
+            shortcuts.open(shortcut)
+            stem = str(shortcut.get("name") or raw)
+            keywords = [stem]
+            # "Word" usually appears in its own window title; aliases help for
+            # localized shortcuts.
+            keywords += [w for w in ("word", "excel", "блокнот", "notepad") if w in raw.casefold()]
+        else:
+            raise OperatorVisionError(f"Не найден ярлык/приложение «{raw}».")
+    else:
+        try:
+            subprocess.Popen([launch_target])
+        except OSError as exc:
+            raise OperatorVisionError(f"Не удалось запустить «{raw}»: {exc}") from exc
+    deadline = time.time() + timeout
+    found: tuple[int, str] | None = None
+    while time.time() < deadline:
+        for keyword in keywords:
+            found = find_window(keyword)
+            if found is not None:
+                break
+        if found is not None:
+            break
+        await asyncio.sleep(0.6)
+    if found is None:
+        raise OperatorVisionError(
+            f"Запустил «{raw}», но окно приложения не появилось за {int(timeout)} с."
+        )
+    await asyncio.sleep(0.5)
+    return {
+        "window": found[1],
+        "hwnd": found[0],
+        "app": raw,
+        "verification": "window_found",
+    }
 
 
 class CloudVision:
