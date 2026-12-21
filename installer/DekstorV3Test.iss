@@ -61,11 +61,11 @@ Source: "uninstall-v3.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "install-registry-v3.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Dekstor V3 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{userprofile}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{group}\Dekstor V3 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\Руководство V3 Test"; Filename: "{app}\V3_TEST_GUIDE.md"
 Name: "{group}\План V3"; Filename: "{app}\V3_TEST_VERSION_PLAN.md"
 Name: "{group}\Удалить Dekstor V3 Test"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall-v3.ps1"""; IconFilename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\Dekstor V3 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{userprofile}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\Dekstor V3 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DekstorV3Test"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart

@@ -1,1 +1,1 @@
-  DekstorV3Test-Setup-3.0.0-alpha.21.exe
+5033b03844721a06a426b25e99a9f40d2bb1a89c77ce1bda2f724f9d81761395  DekstorV3Test-Setup-3.0.0-alpha.21.exe
