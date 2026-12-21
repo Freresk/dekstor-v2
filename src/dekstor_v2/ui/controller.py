@@ -11,7 +11,7 @@ import sys
 import threading
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -69,6 +69,20 @@ _REMOTE_SHOW_SCREEN_RE = re.compile(
     r"покажи\s+что\s+(?:сейчас\s+)?на\s+экране|что\s+(?:сейчас\s+)?на\s+экране)\s*[.!?]?\s*$"
 )
 
+_REMOTE_WATCH_ON_RE = re.compile(
+    r"(?iu)^\s*(?:/watch(?:\s+(?:on|start|вкл\w*|включ\w*))?|"
+    r"следи(?:\s+за\s+экраном)?|наблюдай(?:\s+за\s+экраном)?|"
+    r"показывай\s+экран|включи\s+наблюдение(?:\s+за\s+экраном)?|"
+    r"трансляц\w*\s+экрана)\s*[.!?]?\s*$"
+)
+_REMOTE_WATCH_OFF_RE = re.compile(
+    r"(?iu)^\s*(?:/watch\s+(?:off|stop|выкл\w*)|"
+    r"(?:останови|выключи|прекрати|хватит)\s+(?:наблюдение|следить|слежку|трансляцию|показ)(?:\s+экрана)?|"
+    r"не\s+следи(?:\s+за\s+экраном)?|стоп\s+наблюдение)\s*[.!?]?\s*$"
+)
+_REMOTE_WATCH_INTERVAL = 5.0
+_REMOTE_WATCH_MAX_FRAMES = 120
+
 
 @dataclass
 class ConfirmationRequest:
@@ -116,6 +130,8 @@ class AppController(QObject):
         self._tasks: set[Any] = set()
         self.remote_service: VKRemoteService | None = None
         self._remote_future: Any = None
+        self._remote_watch_future: Any = None
+        self._remote_watch_active = False
         self.screen_capture = ScreenCaptureService()
         self.vision_operator = VisionOperatorService(
             lambda: self.config,
@@ -1677,6 +1693,7 @@ class AppController(QObject):
             )
 
     def _stop_remote(self) -> None:
+        self._stop_remote_watch()
         service = self.remote_service
         self.remote_service = None
         if service is not None:
@@ -1695,6 +1712,83 @@ class AppController(QObject):
     @staticmethod
     def _is_remote_chat_question(text: str) -> bool:
         return bool(_REMOTE_CHAT_RE.search(text or ""))
+
+    # ------------------------------------------------------------------
+    # Remote screen observation (/watch): periodic screenshots in VK.
+    # ------------------------------------------------------------------
+    def _start_remote_watch(self) -> str:
+        service = self.remote_service
+        if service is None or not getattr(service, "connected", False):
+            return "VK-remote не подключён — наблюдение за экраном сейчас недоступно."
+        if self._remote_watch_active:
+            return "Наблюдение за экраном уже включено. Остановить: /watch off."
+        self._remote_watch_active = True
+        try:
+            future = self.runtime.submit(self._remote_watch_loop())
+            self._remote_watch_future = future
+            self._track(future)
+        except Exception as exc:
+            self._remote_watch_active = False
+            return f"Не удалось включить наблюдение: {exc}"
+        log.info("VK remote watch started")
+        return (
+            f"Наблюдение включено: скриншот каждые {int(_REMOTE_WATCH_INTERVAL)} секунд, "
+            f"не более {_REMOTE_WATCH_MAX_FRAMES * int(_REMOTE_WATCH_INTERVAL) // 60} минут. "
+            "Остановить: /watch off или «останови наблюдение»."
+        )
+
+    def _stop_remote_watch(self) -> str:
+        was_active = self._remote_watch_active
+        self._remote_watch_active = False
+        future = self._remote_watch_future
+        self._remote_watch_future = None
+        if future is not None:
+            try:
+                future.cancel()
+            except Exception:
+                pass
+        if was_active:
+            log.info("VK remote watch stopped")
+            return "Наблюдение за экраном остановлено."
+        return "Наблюдение за экраном не было включено."
+
+    async def _remote_watch_loop(self) -> None:
+        try:
+            for index in range(_REMOTE_WATCH_MAX_FRAMES):
+                if not self._remote_watch_active or self._shutting_down:
+                    break
+                service = self.remote_service
+                if service is None or not getattr(service, "connected", False):
+                    log.info("VK remote watch: remote disconnected")
+                    break
+                try:
+                    _message, data = self.ctx.system.run(
+                        "screenshot", mode="screen", to_clipboard=False
+                    )
+                    path = Path(str((data or {}).get("path") or ""))
+                    if path.is_file():
+                        stamp = datetime.now().strftime("%H:%M:%S")
+                        await service.send_photo(
+                            path,
+                            caption=f"Экран {stamp} ({index + 1}/{_REMOTE_WATCH_MAX_FRAMES})",
+                        )
+                    else:
+                        log.warning("VK remote watch: screenshot file missing")
+                except Exception as exc:
+                    log.warning("VK remote watch frame failed: %s", exc)
+                # Sleep in small slices so /watch off reacts quickly.
+                ticks = max(1, int(_REMOTE_WATCH_INTERVAL * 10))
+                for _ in range(ticks):
+                    if not self._remote_watch_active or self._shutting_down:
+                        break
+                    await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("VK remote watch loop failed")
+        finally:
+            self._remote_watch_active = False
+            self._remote_watch_future = None
 
     async def _remote_screenshot(self, intent, text: str) -> Any:
         target = self._resolve_target_window()
@@ -1754,6 +1848,10 @@ class AppController(QObject):
                 return reply or "Не удалось получить ответ по вложению."
             if not text:
                 return "Пустое сообщение."
+            if _REMOTE_WATCH_OFF_RE.match(text):
+                return self._stop_remote_watch()
+            if _REMOTE_WATCH_ON_RE.match(text):
+                return self._start_remote_watch()
             if _REMOTE_SHOW_SCREEN_RE.match(text) or self._is_screen_question(text):
                 return await self._remote_screenshot(SimpleNamespace(args={"mode": "screen"}), text)
             if self._is_digest_command(text):

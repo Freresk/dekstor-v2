@@ -5,7 +5,11 @@ from types import SimpleNamespace
 
 from dekstor_v2.integrations.remote import RemoteCommand, RemoteReply
 from dekstor_v2.ui import controller as controller_module
-from dekstor_v2.ui.controller import AppController
+from dekstor_v2.ui.controller import (
+    _REMOTE_WATCH_OFF_RE,
+    _REMOTE_WATCH_ON_RE,
+    AppController,
+)
 
 
 def make_controller(tmp_path):
@@ -99,6 +103,43 @@ def test_remote_show_screen_returns_screenshot_attachment():
             assert isinstance(result, RemoteReply), phrase
             assert result.attachments == [shot], phrase
         assert calls and all(call[0] == "screenshot" for call in calls)
+
+    with tempfile.TemporaryDirectory() as directory:
+        asyncio.run(scenario(Path(directory)))
+
+
+def test_remote_watch_command_patterns():
+    for phrase in ("/watch on", "/watch", "следи за экраном", "наблюдай за экраном", "показывай экран", "включи наблюдение"):
+        assert _REMOTE_WATCH_ON_RE.match(phrase), phrase
+    for phrase in ("/watch off", "останови наблюдение", "прекрати слежку", "не следи за экраном", "стоп наблюдение"):
+        assert _REMOTE_WATCH_OFF_RE.match(phrase), phrase
+    # A regular screenshot request must not start watch mode.
+    assert not _REMOTE_WATCH_ON_RE.match("сделай скриншот")
+    assert not _REMOTE_WATCH_OFF_RE.match("покажи экран")
+
+
+def test_remote_watch_loop_sends_screenshot_and_stops():
+    import tempfile
+    from pathlib import Path
+
+    async def scenario(tmp_path):
+        controller, _traces, _calls, shot = make_controller(tmp_path)
+        sent = []
+
+        class FakeRemote:
+            connected = True
+
+            async def send_photo(self, path, caption=""):
+                sent.append((Path(path), caption))
+                controller._remote_watch_active = False
+                return True
+
+        controller.remote_service = FakeRemote()
+        controller._remote_watch_active = True
+        await controller._remote_watch_loop()
+        assert sent and sent[0][0] == shot
+        assert "Экран" in sent[0][1]
+        assert controller._remote_watch_active is False
 
     with tempfile.TemporaryDirectory() as directory:
         asyncio.run(scenario(Path(directory)))

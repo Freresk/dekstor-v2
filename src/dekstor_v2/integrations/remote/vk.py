@@ -396,6 +396,15 @@ class VKRemoteService:
     def stop(self) -> None:
         self._stop.set()
 
+    async def send_photo(self, path: Path, caption: str = "", *, peer_id: int | None = None) -> bool:
+        """Send a screenshot/photo to the paired user (used by /watch)."""
+        peer = int(peer_id or self.allowed_user_id or 0)
+        if not peer:
+            return False
+        if self._client is None:
+            return False
+        return await self._send(peer, caption, attachments=[Path(path)])
+
     # ------------------------------------------------------------------
     # Logging / sending helpers
     # ------------------------------------------------------------------
