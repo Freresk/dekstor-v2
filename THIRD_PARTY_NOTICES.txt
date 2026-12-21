@@ -17,6 +17,8 @@ Dekstor V2 использует следующие открытые компон
   и ru_RU-irina-medium — из rhasspy/piper-voices, лицензия голоса указана в
   репозитории Piper Voices.
 - Silero VAD — MIT (snakers4/silero-vad).
+- Windows Runtime Python projections (winrt, winrt-runtime) — MIT;
+  Windows.Media.Ocr — встроенный компонент Windows.
 - feedparser — BSD-2-Clause.
 - uiautomation — Apache-2.0.
 - comtypes — MIT.
