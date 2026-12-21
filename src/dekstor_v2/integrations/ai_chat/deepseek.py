@@ -301,6 +301,7 @@ class DeepSeekClient:
         model: str | None = None,
         temperature: float | None = None,
         max_tokens: int = 16,
+        response_format: dict | None = None,
     ) -> str:
         """Non-streaming request used by the "test connection" button."""
         config = self._config()
@@ -315,6 +316,8 @@ class DeepSeekClient:
         }
         if selected == "deepseek-chat":
             payload["temperature"] = 0.0 if temperature is None else temperature
+        if response_format is not None:
+            payload["response_format"] = response_format
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         timeout = httpx.Timeout(connect=10.0, read=15.0, write=15.0, pool=10.0)
         try:

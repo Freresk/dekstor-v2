@@ -21,7 +21,14 @@ from .planner import (
 )
 from .policy import PolicyDecision, evaluate_operator_action
 from .profiles import AppProfiles, ProfileError
-from .vision import CloudVision, LocalVision, OperatorVisionError, guard_window
+from .vision import (
+    CloudVision,
+    LocalVision,
+    OperatorVisionError,
+    guard_window,
+    press_key_in_window,
+    type_text_in_window,
+)
 
 log = logging.getLogger(__name__)
 
@@ -250,13 +257,38 @@ class V3Operator:
                 message = str(found.get("message") or f"Нажал «{description}» (локальное зрение).")
                 return True, message, dict(found), "vision.local_click"
             # DeepSeek-only: visual grounding is cloud DeepSeek; no local VLM call.
-            found = await self._get_cloud_vision().click(description, window=window)
+            found = await self._get_cloud_vision().click(
+                description, window=window, double=bool(args.get("double"))
+            )
             label = str(found.get("label") or description)
             message = (
                 f"Нашёл и нажал «{label}» в окне «{found.get('window')}» "
                 f"(координаты {found.get('x')},{found.get('y')})."
             )
             return True, message, dict(found), "vision.cloud_click"
+        if action == "type_text":
+            text = str(args.get("text") or "")
+            if not text:
+                raise OperatorVisionError("Не указан текст для ввода.")
+            window = str(args.get("window") or "").strip() or _active_window_title()
+            if not window:
+                raise OperatorVisionError("Не удалось определить окно для ввода текста.")
+            found = await type_text_in_window(text, window=window)
+            message = (
+                f"Ввёл текст ({len(text)} симв.) в окно «{found.get('window') or window}». "
+                "Enter не нажимал."
+            )
+            return True, message, dict(found), "text.type"
+        if action == "press_key":
+            key = str(args.get("key") or "").strip()
+            if not key:
+                raise OperatorVisionError("Не указана клавиша.")
+            window = str(args.get("window") or "").strip() or _active_window_title()
+            if not window:
+                raise OperatorVisionError("Не удалось определить окно для нажатия клавиши.")
+            found = await press_key_in_window(key, window=window)
+            message = f"Нажал {key} в окне «{found.get('window') or window}»."
+            return True, message, dict(found), "key.press"
         raise RuntimeError(f"Навык «{action}» не реализован в alpha.")
 
     # ------------------------------------------------------------------ run
@@ -307,7 +339,14 @@ class V3Operator:
                 return result
 
             decision: PolicyDecision = evaluate_operator_action(
-                action, mode=mode, description=str(args.get("description") or "")
+                action,
+                mode=mode,
+                description=(
+                    str(args.get("key") or "")
+                    if action == "press_key"
+                    else str(args.get("description") or "")
+                ),
+                window=str(args.get("window") or ""),
             )
             if not decision.allowed:
                 if decision.recommendation_only:

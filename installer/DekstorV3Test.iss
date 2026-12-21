@@ -1,6 +1,6 @@
 ; Inno Setup 6 installer for Dekstor V3 Test (per-user, no admin required)
 #define MyAppName "Dekstor V3 Test"
-#define MyAppVersion "3.0.0-alpha.4"
+#define MyAppVersion "3.0.0-alpha.5"
 #define MyAppPublisher "Dekstor"
 #define MyAppExeName "DekstorV3Test.exe"
 #define MyAppId "{{6C7A6E58-814E-4B23-9D4D-410EC87A9959}"
@@ -27,7 +27,7 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 AppMutex=DekstorV3Test.SingleInstance
-VersionInfoVersion=3.0.0.4
+VersionInfoVersion=3.0.0.5
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Установщик Dekstor V3 Test
 VersionInfoProductName={#MyAppName}
@@ -51,6 +51,7 @@ Source: "payload\piper\*"; DestDir: "{app}\piper"; Flags: ignoreversion recurses
 Source: "payload\vad\*"; DestDir: "{app}\vad"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\USER_GUIDE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\V3_TEST_GUIDE.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\V3_MANUAL_TEST_CHECKLIST.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\V3_TEST_VERSION_PLAN.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\dekstor.ico"; DestDir: "{app}"; Flags: ignoreversion

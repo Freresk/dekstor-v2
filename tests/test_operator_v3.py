@@ -72,6 +72,24 @@ def test_vision_click_plan_and_window_guards():
         raise AssertionError("guard_window must block banking/password windows")
 
 
+def test_type_text_policy_and_plan():
+    plan = parse_plan('{"action":"type_text","args":{"text":"Привет","window":"Word"}}')
+    assert plan["action"] == "type_text"
+    assert evaluate_operator_action("type_text", window="Документ1 - Word").allowed
+    chat = evaluate_operator_action("type_text", window="Discord")
+    assert chat.allowed and chat.needs_confirmation
+    assert not evaluate_operator_action("type_text", mode="recommend", window="Word").allowed
+
+
+def test_press_key_policy_and_plan():
+    plan = parse_plan('{"action":"press_key","args":{"key":"enter","window":"Word"}}')
+    assert plan["action"] == "press_key"
+    assert evaluate_operator_action("press_key", description="enter", window="Word").allowed
+    assert evaluate_operator_action("press_key", description="enter", window="Discord").needs_confirmation
+    assert evaluate_operator_action("press_key", description="alt+f4", window="Word").needs_confirmation
+    assert not evaluate_operator_action("press_key", description="win+r", window="Word").allowed
+
+
 def test_planner_fallback_reference_phrases():
     case = fallback_plan("Декстер, найди в поиске доктор дум lordfilm и открой первый сайт")
     assert case == {"action": "web_search_open_first", "args": {"query": "доктор дум lordfilm"}}

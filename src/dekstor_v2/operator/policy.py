@@ -31,6 +31,8 @@ SKILL_CLASSES: dict[str, ActionClass] = {
     "discord_toggle_deafen": ActionClass.REVERSIBLE,
     "tanks_launch_play": ActionClass.REVERSIBLE,
     "vision_click": ActionClass.REVERSIBLE,
+    "type_text": ActionClass.REVERSIBLE,
+    "press_key": ActionClass.REVERSIBLE,
     "screenshot": ActionClass.READ,
     # Future/riskier skills must be listed as CONFIRM and implemented with a
     # confirmation callback; unknown actions are always FORBIDDEN.
@@ -51,6 +53,20 @@ _RISKY_CLICK_WORDS = (
     "confirm", "uninstall", "close", "exit", "logout", "factory", "reset",
 )
 
+_CHAT_WINDOW_WORDS = (
+    "discord", "telegram", "whatsapp", "vk", "вконтакте", "messenger", "мессенджер",
+    "outlook", "mail", "почт", "slack", "teams", "instagram", "instagram",
+)
+
+_DANGEROUS_KEYS = {
+    "alt+f4", "ctrl+w", "ctrl+s", "ctrl+q", "ctrl+shift+w", "ctrl+shift+s",
+    "ctrl+tab", "alt+tab", "ctrl+z", "ctrl+y",
+}
+_FORBIDDEN_KEYS = {
+    "win+r", "win+x", "win+l", "win+e", "ctrl+shift+esc", "ctrl+alt+delete",
+    "ctrl+alt+del", "win+d", "win+s", "win+i",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class PolicyDecision:
@@ -62,7 +78,7 @@ class PolicyDecision:
 
 
 def evaluate_operator_action(
-    action: str, mode: str = "manage", *, description: str = ""
+    action: str, mode: str = "manage", *, description: str = "", window: str = ""
 ) -> PolicyDecision:
     """Decide whether the AI operator may execute ``action`` now."""
     name = (action or "").strip().casefold()
@@ -86,6 +102,45 @@ def evaluate_operator_action(
             reason="Действие относится к системным и недоступно ИИ.",
         )
     low_description = (description or "").casefold()
+    if name == "press_key":
+        key = low_description.strip()
+        if key in _FORBIDDEN_KEYS:
+            return PolicyDecision(
+                allowed=False,
+                action_class=ActionClass.FORBIDDEN,
+                reason="Эта комбинация клавиш относится к системным/защищённым и запрещена ИИ.",
+            )
+        key_needs_confirm = key in _DANGEROUS_KEYS or (
+            key in {"enter", "return"} and any(word in (window or "").casefold() for word in _CHAT_WINDOW_WORDS)
+        )
+        if key_needs_confirm:
+            if mode == "recommend":
+                return PolicyDecision(
+                    allowed=False,
+                    action_class=ActionClass.CONFIRM,
+                    recommendation_only=True,
+                    reason="Режим «Только рекомендации»: ИИ не выполняет действия.",
+                )
+            return PolicyDecision(
+                allowed=True,
+                action_class=ActionClass.CONFIRM,
+                needs_confirmation=True,
+                reason="Нажатие этой клавиши/комбинации требует подтверждения.",
+            )
+    if name == "type_text" and any(word in (window or "").casefold() for word in _CHAT_WINDOW_WORDS):
+        if mode == "recommend":
+            return PolicyDecision(
+                allowed=False,
+                action_class=ActionClass.CONFIRM,
+                recommendation_only=True,
+                reason="Режим «Только рекомендации»: ИИ не выполняет действия.",
+            )
+        return PolicyDecision(
+            allowed=True,
+            action_class=ActionClass.CONFIRM,
+            needs_confirmation=True,
+            reason="Ввод текста в окно переписки/почты требует подтверждения.",
+        )
     if name == "vision_click" and any(word in low_description for word in _RISKY_CLICK_WORDS):
         if mode == "recommend":
             return PolicyDecision(

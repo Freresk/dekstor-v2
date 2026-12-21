@@ -53,7 +53,7 @@ def _parse_json_object(raw: str) -> dict[str, Any]:
         candidates.append(text[start : end + 1])
     for candidate in candidates:
         try:
-            value = json.loads(candidate)
+            value = json.loads(candidate, strict=False)
             if isinstance(value, dict):
                 return value
         except Exception:
@@ -81,11 +81,113 @@ def _focus_window(hwnd: int) -> None:
         raise OperatorVisionError(f"Не удалось активировать окно: {exc}") from exc
 
 
-def _click_point(left: int, top: int, x: int, y: int) -> None:
+def _click_point(left: int, top: int, x: int, y: int, *, double: bool = False) -> None:
     try:
-        pyautogui.click(int(left) + int(x), int(top) + int(y))
+        px, py = int(left) + int(x), int(top) + int(y)
+        if double:
+            pyautogui.doubleClick(px, py, interval=0.12)
+        else:
+            pyautogui.click(px, py)
     except Exception as exc:
         raise OperatorVisionError(f"Не удалось кликнуть: {exc}") from exc
+
+
+async def type_text_in_window(text: str, window: str = "") -> dict[str, Any]:
+    """Focus the target window and paste Unicode text into its focused field.
+
+    Uses the clipboard as a transport only; the previous text clipboard is
+    restored after the paste.  No Enter/send is pressed.
+    """
+    import pyperclip
+
+    text = str(text or "")
+    if not text:
+        raise OperatorVisionError("Пустой текст для ввода.")
+    target = (window or "").strip()
+    title = target
+    hwnd = 0
+    if target:
+        guard_window(target)
+        found = find_window(target)
+        if found is None:
+            raise OperatorVisionError(f"Окно «{target}» не найдено.")
+        hwnd, title = found
+        if "dekstor" in title.casefold():
+            raise OperatorVisionError("Ввод текста в собственное окно Dekstor запрещён.")
+        _focus_window(hwnd)
+        await asyncio.sleep(0.35)
+    else:
+        try:
+            import win32gui
+
+            hwnd = int(win32gui.GetForegroundWindow() or 0)
+            title = str(win32gui.GetWindowText(hwnd) or "") if hwnd else ""
+        except Exception:
+            title = ""
+        if title:
+            guard_window(title)
+        if "dekstor" in title.casefold():
+            raise OperatorVisionError("Ввод текста в собственное окно Dekstor запрещён.")
+    old_clipboard = ""
+    try:
+        old_clipboard = pyperclip.paste()
+    except Exception:
+        pass
+    try:
+        pyperclip.copy(text)
+        pyautogui.hotkey("ctrl", "v")
+        await asyncio.sleep(0.6)
+    except Exception as exc:
+        raise OperatorVisionError(f"Не удалось ввести текст: {exc}") from exc
+    finally:
+        try:
+            pyperclip.copy(old_clipboard)
+        except Exception:
+            pass
+    return {
+        "window": title,
+        "hwnd": hwnd,
+        "length": len(text),
+        "verification": "clipboard_paste",
+    }
+
+
+async def press_key_in_window(key: str, window: str = "") -> dict[str, Any]:
+    """Focus a window and press a key or a '+' separated hotkey combo."""
+    combo = str(key or "").strip().casefold()
+    if not combo:
+        raise OperatorVisionError("Не указана клавиша.")
+    target = (window or "").strip()
+    if target:
+        guard_window(target)
+        found = find_window(target)
+        if found is None:
+            raise OperatorVisionError(f"Окно «{target}» не найдено.")
+        hwnd, title = found
+        if "dekstor" in title.casefold():
+            raise OperatorVisionError("Нажатие клавиш в собственном окне Dekstor запрещено.")
+        _focus_window(hwnd)
+        await asyncio.sleep(0.3)
+    else:
+        try:
+            import win32gui
+
+            hwnd = int(win32gui.GetForegroundWindow() or 0)
+            title = str(win32gui.GetWindowText(hwnd) or "") if hwnd else ""
+        except Exception:
+            title = ""
+        if title:
+            guard_window(title)
+    parts = [part.strip() for part in combo.split("+") if part.strip()]
+    try:
+        if len(parts) > 1:
+            pyautogui.hotkey(*parts)
+        else:
+            pyautogui.press(parts[0] if parts else combo)
+        await asyncio.sleep(0.45)
+    except Exception as exc:
+        raise OperatorVisionError(f"Не удалось нажать {key}: {exc}") from exc
+    return {"window": title, "key": combo, "verification": "key_pressed"}
 
 
 class CloudVision:
@@ -113,7 +215,12 @@ class CloudVision:
             },
         ]
         answer = await asyncio.wait_for(
-            self.deepseek.complete(messages, model="deepseek-flash", max_tokens=450),
+            self.deepseek.complete(
+                messages,
+                model="deepseek-flash",
+                max_tokens=450,
+                response_format={"type": "json_object"},
+            ),
             timeout=self.timeout,
         )
         return str(answer or "").strip()
@@ -138,11 +245,26 @@ class CloudVision:
             "Координаты — пиксели изображения (0..ширина-1, 0..высота-1). "
             "Не угадывай, если элемента не видно; не путай похожие иконки."
         )
-        try:
-            raw = await self._ask(shot, prompt)
-            data = _parse_json_object(raw)
-        except Exception as exc:
-            raise OperatorVisionError(f"Облачное зрение: {exc}") from exc
+        data: dict[str, Any] = {}
+        last_error: Exception | None = None
+        raw = ""
+        for attempt in range(2):
+            try:
+                raw = await self._ask(shot, prompt)
+                data = _parse_json_object(raw)
+                last_error = None
+                break
+            except Exception as exc:
+                last_error = exc
+                try:
+                    log.warning("Cloud vision locate raw output: %r", str(raw or "")[:600])
+                except Exception:
+                    pass
+                log.warning("Cloud vision locate attempt %d failed: %s", attempt + 1, exc)
+                if attempt == 0:
+                    await asyncio.sleep(0.4)
+        if last_error is not None:
+            raise OperatorVisionError(f"Облачное зрение: {last_error}") from last_error
         if not bool(data.get("found")):
             reason = str(data.get("reason") or "элемент не найден")
             raise OperatorVisionError(f"Не нашёл «{description}»: {reason}")
@@ -161,6 +283,7 @@ class CloudVision:
             "y": y,
             "label": str(data.get("label") or description),
             "window": shot.title,
+            "hwnd": shot.hwnd,
             "left": shot.left,
             "top": shot.top,
             "width": shot.width,
@@ -168,44 +291,18 @@ class CloudVision:
             "shot": str(shot.path),
         }
 
-    async def click(self, description: str, window: str = "") -> dict[str, Any]:
-        if (window or "").strip():
-            guard_window(window)
-            found = find_window(window)
-            if found is not None:
-                _focus_window(found[0])
-                await asyncio.sleep(0.3)
-        shot = capture_window(window)
-        guard_window(shot.title)
-        prompt = (
-            f"На изображении окно «{shot.title}» размером {shot.width}×{shot.height} пикселей.\n"
-            f"Найди элемент: «{description}».\n"
-            'Верни ТОЛЬКО JSON: {"found": true, "x": <центр по X в пикселях изображения>, '
-            '"y": <центр по Y в пикселях изображения>, "label": "что это"} '
-            'или {"found": false, "reason": "почему не видно"}.\n'
-            "Координаты — пиксели изображения (0..ширина-1, 0..высота-1). "
-            "Не угадывай, если элемента не видно."
-        )
-        raw = await self._ask(shot, prompt)
-        data = _parse_json_object(raw)
-        if not bool(data.get("found")):
-            raise OperatorVisionError(
-                f"Не нашёл «{description}»: {data.get('reason') or 'элемент не виден'}."
-            )
-        try:
-            x = int(round(float(data.get("x"))))
-            y = int(round(float(data.get("y"))))
-        except Exception as exc:
-            raise OperatorVisionError("Vision вернула некорректные координаты.") from exc
-        if not (0 <= x < shot.width and 0 <= y < shot.height):
-            raise OperatorVisionError(
-                f"Vision вернула координаты вне окна ({x},{y}); размер {shot.width}×{shot.height}."
-            )
-        _focus_window(shot.hwnd)
-        _click_point(shot.left, shot.top, x, y)
+    async def click(self, description: str, window: str = "", *, double: bool = False) -> dict[str, Any]:
+        located = await self.locate(description, window)
+        x = int(located["x"])
+        y = int(located["y"])
+        hwnd = int(located.get("hwnd") or 0)
+        if hwnd:
+            _focus_window(hwnd)
+            await asyncio.sleep(0.25)
+        _click_point(int(located["left"]), int(located["top"]), x, y, double=double)
         await asyncio.sleep(0.5)
         try:
-            after = capture_window(window or shot.title)
+            after = capture_window(window or str(located.get("window") or ""))
             after_path = str(after.path)
         except Exception:
             after_path = ""
@@ -213,8 +310,8 @@ class CloudVision:
             "found": True,
             "x": x,
             "y": y,
-            "label": str(data.get("label") or description),
-            "window": shot.title,
+            "label": str(located.get("label") or description),
+            "window": located.get("window") or "",
             "after_shot": after_path,
             "verification": "element_located_and_clicked",
         }
