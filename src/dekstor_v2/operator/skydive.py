@@ -125,6 +125,7 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 {{"action":"drag","from":[100,200],"to":[500,300]}}
 {{"action":"wait","seconds":1}}
 {{"action":"point","x":123,"y":456,"note":"Вот этот переключатель"}}
+{{"action":"draw","points":[[100,200],[300,250],[500,200]],"note":"Стрелка/схема"}}
 {{"action":"explain","text":"..."}}
 {{"action":"ask","question":"..."}}
 {{"action":"tool","name":"open_app|browser_search|web_search_open_first|browser_open_result|browser_open_url|youtube_first_video|youtube_next_video|discord_toggle_mic|discord_toggle_deafen|close_app|type_text|press_key|vision_click","args":{{...}},"description":"что делаешь"}}
@@ -286,7 +287,7 @@ class SkydiveAgent:
                 steps.append(f"agent:{act}")
                 log.info("Skydive step %d/%d: %s (%s)", step, self.max_steps, act, summary)
 
-                if act in {"done", "fail", "point", "explain", "ask"}:
+                if act in {"done", "fail", "point", "explain", "ask", "draw"}:
                     if act == "done":
                         last_message = str(action.get("summary") or "Готово.").strip() or "Готово."
                         success = True
@@ -298,13 +299,38 @@ class SkydiveAgent:
                         x, y = self._coords(action, shot)
                         note = str(action.get("note") or "Вот здесь").strip()
                         if overlay is not None:
-                            overlay.set_cursor(x, y)
-                            overlay.add_note(x, y, note)
+                            overlay.set_cursor(shot.left + x, shot.top + y)
+                            overlay.add_note(shot.left + x, shot.top + y, note)
                             overlay.set_status("Показываю на экране…")
                         last_message = f"{note} (координаты {x},{y})."
                         success = True
                         terminal_success = True
                         await asyncio.sleep(self._pace(5.0))
+                    elif act == "draw":
+                        raw_points = action.get("points")
+                        points: list[list[int]] = []
+                        if isinstance(raw_points, list):
+                            for p in raw_points:
+                                if isinstance(p, (list, tuple)) and len(p) >= 2:
+                                    try:
+                                        points.append([int(round(float(p[0]))), int(round(float(p[1])))])
+                                    except Exception:
+                                        continue
+                        if len(points) < 2:
+                            last_message = "Для draw нужно минимум 2 точки [x,y]."
+                            terminal_success = False
+                        else:
+                            note = str(action.get("note") or "Схема на экране").strip()
+                            if overlay is not None:
+                                overlay.add_drawing(
+                                    [[shot.left + p[0], shot.top + p[1]] for p in points]
+                                )
+                                overlay.set_cursor(shot.left + points[-1][0], shot.top + points[-1][1])
+                                overlay.set_status("Рисую на экране…")
+                            last_message = f"{note} (нарисовано {len(points)} точек)."
+                            success = True
+                            terminal_success = True
+                            await asyncio.sleep(self._pace(5.0))
                     elif act == "explain":
                         last_message = str(action.get("text") or "").strip()
                         success = bool(last_message)
@@ -460,6 +486,8 @@ class SkydiveAgent:
             return f"указать ({action.get('x')},{action.get('y')}): {action.get('note') or ''}"
         if act == "explain":
             return f"объяснить: {str(action.get('text') or '')[:80]}"
+        if act == "draw":
+            return f"нарисовать: {str(action.get('note') or '')[:80]}"
         if act == "ask":
             return f"уточнить: {str(action.get('question') or '')[:80]}"
         if act == "tool":
@@ -562,15 +590,16 @@ class SkydiveAgent:
         if act == "click":
             x, y = self._coords(action, shot)
             if overlay is not None:
-                overlay.set_cursor(x, y)
+                overlay.set_cursor(shot.left + x, shot.top + y)
                 overlay.set_status(f"Кликаю: {action.get('description') or ''}".strip())
             button = str(action.get("button") or "left").casefold()
+            gx, gy = shot.left + x, shot.top + y
             if button == "double":
-                send_click(x, y, double=True)
+                send_click(gx, gy, double=True)
             elif button == "right":
-                send_click(x, y, button="right")
+                send_click(gx, gy, button="right")
             else:
-                send_click(x, y)
+                send_click(gx, gy)
             return f"клик выполнен ({x},{y})"
         if act == "type":
             text = str(action.get("text") or "")
@@ -589,14 +618,19 @@ class SkydiveAgent:
         if act == "scroll":
             x, y = self._coords(action, shot)
             delta = int(action.get("delta") or -3)
-            send_scroll(x, y, delta)
+            send_scroll(shot.left + x, shot.top + y, delta)
             return f"прокручено на {delta}"
         if act == "drag":
             from_ = action.get("from") or []
             to = action.get("to") or []
             if not (isinstance(from_, list) and isinstance(to, list) and len(from_) == 2 and len(to) == 2):
                 raise OperatorVisionError("drag требует from:[x,y] и to:[x,y]")
-            send_drag(int(from_[0]), int(from_[1]), int(to[0]), int(to[1]))
+            send_drag(
+                shot.left + int(from_[0]),
+                shot.top + int(from_[1]),
+                shot.left + int(to[0]),
+                shot.top + int(to[1]),
+            )
             return "перетаскивание выполнено"
         if act == "wait":
             wait_s = float(action.get("seconds") or 1.0)

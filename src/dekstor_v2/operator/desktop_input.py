@@ -231,11 +231,12 @@ def cursor_pos() -> tuple[int, int]:
 def screen_size() -> tuple[int, int]:
     try:
         import win32api
-        import win32con
-
-        w = win32api.GetSystemMetrics(win32con.SM_CXSCREEN)
-        h = win32api.GetSystemMetrics(win32con.SM_CYSCREEN)
-        return int(w), int(h)
+        # Virtual screen (union of all monitors): SM_XVIRTUALSCREEN=76 ...
+        w = win32api.GetSystemMetrics(78)
+        h = win32api.GetSystemMetrics(79)
+        if w > 0 and h > 0:
+            return int(w), int(h)
+        return int(win32api.GetSystemMetrics(0)), int(win32api.GetSystemMetrics(1))
     except Exception:
         return 1920, 1080
 
@@ -250,16 +251,28 @@ class ScreenShot:
 
 
 def capture_full_screen(*, prefix: str = "agent") -> ScreenShot:
-    """Capture the primary screen into the app's screenshots folder."""
+    """Capture all monitors (virtual screen) into the app's screenshots folder."""
     from PIL import ImageGrab
 
     folder = cache_dir() / "screenshots"
     folder.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     path = folder / f"{prefix}-{stamp}-{int(time.time() * 1000) % 1000:03d}.png"
-    image = ImageGrab.grab()
+    image = ImageGrab.grab(all_screens=True)
     image.save(path)
-    return ScreenShot(path=path, width=image.width, height=image.height)
+    left, top = 0, 0
+    try:
+        import win32api
+
+        vx = int(win32api.GetSystemMetrics(76))
+        vy = int(win32api.GetSystemMetrics(77))
+        vw = int(win32api.GetSystemMetrics(78))
+        vh = int(win32api.GetSystemMetrics(79))
+        if vw == image.width and vh == image.height:
+            left, top = vx, vy
+    except Exception:
+        pass
+    return ScreenShot(path=path, width=image.width, height=image.height, left=left, top=top)
 
 
 def active_window_title() -> str:

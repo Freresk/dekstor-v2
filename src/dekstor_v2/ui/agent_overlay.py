@@ -8,7 +8,7 @@ Stop.  The agent loop polls ``paused`` and ``stop_requested``.
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -17,6 +17,17 @@ from PySide6.QtWidgets import (
     QPushButton,
     QWidget,
 )
+
+
+def _virtual_rect():
+    """Union of all QScreen geometries (may start at negative coordinates)."""
+    rect = None
+    for screen in QGuiApplication.screens():
+        geo = screen.geometry()
+        rect = geo if rect is None else rect.united(geo)
+    if rect is None:
+        return QRectF(0, 0, 1920, 1080).toRect()
+    return rect
 
 
 class _Canvas(QWidget):
@@ -33,8 +44,8 @@ class _Canvas(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.pointer: tuple[int, int] | None = None
         self.notes: list[tuple[int, int, str]] = []
-        screen = QApplication.primaryScreen()
-        self.setGeometry(screen.geometry() if screen else QRectF(0, 0, 1920, 1080).toRect())
+        self.drawings: list[list[tuple[int, int]]] = []
+        self.setGeometry(_virtual_rect())
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -81,6 +92,12 @@ class _Canvas(QWidget):
             for line in lines:
                 painter.drawText(bx + 12, ty, line)
                 ty += 20
+        for line in self.drawings:
+            if len(line) < 2:
+                continue
+            painter.setPen(QPen(QColor("#ffcf4d"), 3))
+            for (x1, y1), (x2, y2) in zip(line, line[1:]):
+                painter.drawLine(int(x1), int(y1), int(x2), int(y2))
         painter.end()
 
 
@@ -171,11 +188,11 @@ class AgentOverlay:
         self._show()
 
     def _reposition(self) -> None:
+        self._canvas.setGeometry(_virtual_rect())
         screen = QApplication.primaryScreen()
         if screen is None:
             return
         geo = screen.geometry()
-        self._canvas.setGeometry(geo)
         self._control.adjustSize()
         self._control.move(geo.x() + (geo.width() - self._control.width()) // 2, geo.y() + 22)
 
@@ -189,7 +206,7 @@ class AgentOverlay:
         self._control.hide()
 
     def show_after_capture(self) -> None:
-        self._canvas.setGeometry(QApplication.primaryScreen().geometry())
+        self._canvas.setGeometry(_virtual_rect())
         self._canvas.show()
         self._control.show()
 
@@ -198,15 +215,29 @@ class AgentOverlay:
         self._reposition()
 
     def set_cursor(self, x: int, y: int) -> None:
-        self._canvas.cursor = (int(x), int(y))
+        self._canvas.pointer = (int(x) - self._canvas.x(), int(y) - self._canvas.y())
         self._canvas.update()
 
     def add_note(self, x: int, y: int, text: str) -> None:
-        self._canvas.notes.append((int(x), int(y), str(text)))
+        self._canvas.notes.append(
+            (int(x) - self._canvas.x(), int(y) - self._canvas.y(), str(text))
+        )
+        self._canvas.update()
+
+    def add_drawing(self, points: list[list[int]]) -> None:
+        local = [
+            (int(p[0]) - self._canvas.x(), int(p[1]) - self._canvas.y())
+            for p in points
+            if isinstance(p, (list, tuple)) and len(p) >= 2
+        ]
+        if len(local) >= 2:
+            self._canvas.drawings.append(local)
+            self._canvas.update()
         self._canvas.update()
 
     def clear_notes(self) -> None:
         self._canvas.notes.clear()
+        self._canvas.drawings.clear()
         self._canvas.update()
 
     def set_paused(self, paused: bool, reason: str = "") -> None:
@@ -215,7 +246,7 @@ class AgentOverlay:
         if reason:
             self.set_status(reason)
         if self.paused:
-            self._canvas.cursor = None
+            self._canvas.pointer = None
             self._canvas.update()
 
     def add_instruction(self, text: str) -> None:
