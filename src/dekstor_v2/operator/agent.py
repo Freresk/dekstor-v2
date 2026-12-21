@@ -512,8 +512,8 @@ class V3Operator:
             await asyncio.sleep(1.0)
             return {
                 "message": (
-                    f"Discord: окно не удалось показать; отправил {hotkey} через SendInput — "
-                    "проверьте микрофон вручную."
+                    f"Discord: окно было скрыто; один раз отправил {hotkey} через SendInput — "
+                    "проверьте иконку микрофона. Повторно не отправляю, чтобы не переключить обратно."
                 ),
                 "window": "Discord",
                 "muted": None,

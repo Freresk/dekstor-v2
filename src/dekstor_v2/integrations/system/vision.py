@@ -163,7 +163,7 @@ def reveal_window(title: str) -> tuple[int, str] | None:
     wanted = (title or "").strip().casefold()
     if not wanted:
         return None
-    matches: list[tuple[int, str, int]] = []
+    matches: list[tuple[int, str, int, bool]] = []
 
     def _callback(hwnd, _extra) -> None:
         try:
@@ -173,19 +173,25 @@ def reveal_window(title: str) -> tuple[int, str] | None:
                 return
             if "overlay" in low or "input trap" in low or "hardwaremonitor" in low:
                 return
+            iconic = bool(win32gui.IsIconic(hwnd))
             left, top, right, bottom = win32gui.GetWindowRect(hwnd)
             area = max(0, right - left) * max(0, bottom - top)
-            if area < 10000:
+            # A minimized window reports (-32000,-32000,-31840,-31972); its
+            # area is tiny, so only ignore small windows when they aren't
+            # minimized.
+            if not iconic and area < 10000:
                 return
-            matches.append((hwnd, text, area))
+            matches.append((hwnd, text, area, iconic))
         except Exception:
             return
 
     win32gui.EnumWindows(_callback, None)
     if not matches:
         return None
-    matches.sort(key=lambda item: (item[2], item[1].casefold() != wanted), reverse=True)
-    hwnd, text, _area = matches[0]
+    # Prefer an already visible non-minimized window, otherwise restore the
+    # minimized one (largest area among iconic windows has no meaning here).
+    matches.sort(key=lambda item: (0 if not item[3] else 1, -item[2]))
+    hwnd, text, _area, _iconic = matches[0]
     try:
         if win32gui.IsIconic(hwnd):
             win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
@@ -197,6 +203,12 @@ def reveal_window(title: str) -> tuple[int, str] | None:
             action(hwnd)
         except Exception:
             pass
+    # Restoring a minimized window has a short animation; wait until it is
+    # actually visible/restored before callers capture it.
+    for _ in range(25):
+        if not win32gui.IsIconic(hwnd) and win32gui.IsWindowVisible(hwnd):
+            break
+        time.sleep(0.1)
     return int(hwnd), text
 
 
@@ -259,6 +271,18 @@ def capture_window(title: str) -> WindowShot:
     hwnd, window_title = found
     if "dekstor" in window_title.casefold():
         raise VisionError("Vision-клик по собственному окну Dekstor запрещён.")
+    if win32gui.IsIconic(hwnd):
+        # Try to restore it ourselves instead of failing; a minimized window
+        # is a one-click/one-call fix (real alpha.28 test: Discord was minimized
+        # and reveal_window used to skip minimized windows by their tiny rect).
+        try:
+            win32gui.ShowWindow(hwnd, 9)  # SW_RESTORE
+            for _ in range(25):
+                if not win32gui.IsIconic(hwnd):
+                    break
+                time.sleep(0.1)
+        except Exception:
+            pass
     if win32gui.IsIconic(hwnd):
         raise VisionError(f"Окно «{window_title}» свёрнуто — разверните его для Vision-клика.")
     left, top, right, bottom = _window_rect(hwnd)

@@ -415,6 +415,13 @@ class SkydiveAgent:
                         log.warning("Skydive tool %s failed: %s", tool_name, exc)
                     history.append(f"{step}. tool {tool_name} → {str(tool_message)[:220]}")
                     last_message = str(tool_message)
+                    if ok_tool and tool_name in {"discord_toggle_mic", "discord_toggle_deafen"}:
+                        # The Discord tool already clicked/verified (or sent one
+                        # hotkey when the window was unavailable).  Continuing
+                        # to "verify" via clicks caused repeated Ctrl+Shift+M
+                        # toggles and even deafened the user in alpha.28.
+                        terminal_success = True
+                        break
                     await asyncio.sleep(self._pace(0.35))
                     continue
 
