@@ -1,6 +1,6 @@
 ; Inno Setup 6 installer for Dekstor V3 Test (per-user, no admin required)
 #define MyAppName "Dekstor V3 Test"
-#define MyAppVersion "3.0.0-alpha.18"
+#define MyAppVersion "3.0.0-alpha.19"
 #define MyAppPublisher "Dekstor"
 #define MyAppExeName "DekstorV3Test.exe"
 #define MyAppId "{{6C7A6E58-814E-4B23-9D4D-410EC87A9959}"
@@ -27,7 +27,7 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 AppMutex=DekstorV3Test.SingleInstance
-VersionInfoVersion=3.0.0.18
+VersionInfoVersion=3.0.0.19
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Установщик Dekstor V3 Test
 VersionInfoProductName={#MyAppName}
@@ -44,7 +44,8 @@ Name: "autostart"; Description: "Запускать Dekstor при старте 
 Name: "wakeword"; Description: "Включить голосовое управление (wake-word «Декстор»)"; GroupDescription: "Голос:"; Flags: unchecked
 
 [Files]
-Source: "..\dist\DekstorV3Test.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\DekstorV3Test\DekstorV3Test.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\DekstorV3Test\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "portable.flag"; DestDir: "{app}"; Flags: ignoreversion
 Source: "launch-v3.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\vosk-model-small-ru-0.22\*"; DestDir: "{app}\vosk-model-small-ru-0.22"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -60,18 +61,18 @@ Source: "uninstall-v3.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "install-registry-v3.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Dekstor V3 Test"; Filename: "{sys}\cmd.exe"; Parameters: "/c ""{app}\launch-v3.cmd"""; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{group}\Dekstor V3 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\Руководство V3 Test"; Filename: "{app}\V3_TEST_GUIDE.md"
 Name: "{group}\План V3"; Filename: "{app}\V3_TEST_VERSION_PLAN.md"
 Name: "{group}\Удалить Dekstor V3 Test"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall-v3.ps1"""; IconFilename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\Dekstor V3 Test"; Filename: "{sys}\cmd.exe"; Parameters: "/c ""{app}\launch-v3.cmd"""; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\Dekstor V3 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DekstorV3Test"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-registry-v3.ps1"" -AppPath ""{app}"""; Flags: runhidden
-Filename: "{app}\launch-v3.cmd"; Description: "Запустить Dekstor V3 Test"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Запустить Dekstor V3 Test"; Flags: nowait postinstall skipifsilent
 
 [Code]
 var

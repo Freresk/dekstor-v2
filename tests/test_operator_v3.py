@@ -725,3 +725,18 @@ def test_skydive_draw_and_guidance_are_terminal_success(monkeypatch):
     assert data["success"] is True
     assert data["steps"] == ["agent:draw"]
     assert "Стрелка" in data["message"]
+
+
+def test_skydive_tool_args_normalization_for_open_app_and_browser():
+    import dekstor_v2.operator.skydive as sk
+
+    a = sk.SkydiveAgent._normalize_tool_args("open_app", {"app": "Word"}, {"description": "Открыть Word"}, "Word")
+    assert a["name"] == "Word"
+    b = sk.SkydiveAgent._normalize_tool_args("open_app", {}, {"description": "Открыть Microsoft Word"}, "")
+    assert b["name"] == "word"
+    c = sk.SkydiveAgent._normalize_tool_args("browser_search", {"q": "погода"}, {}, "")
+    assert c["query"] == "погода"
+    d = sk.SkydiveAgent._normalize_tool_args("discord_toggle_mic", {}, {"description": "выключить микрофон"}, "Discord")
+    assert d["state"] == "off"
+    e = sk.SkydiveAgent._normalize_tool_args("type_text", {}, {"description": "написать", "text": "привет"}, "Word")
+    assert e["text"] == "привет" and e["window"] == "Word"

@@ -132,6 +132,12 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 {{"action":"done","summary":"..."}}
 {{"action":"fail","reason":"..."}}
 
+Примеры tool (всегда клади параметры внутрь "args"):
+{{"action":"tool","name":"open_app","args":{{"name":"Word"}},"description":"Открыть Word"}}
+{{"action":"tool","name":"browser_search","args":{{"query":"погода Москва"}},"description":"Найти в Google"}}
+{{"action":"tool","name":"discord_toggle_mic","args":{{"state":"off"}},"description":"Выключить микрофон в Discord"}}
+{{"action":"tool","name":"type_text","args":{{"text":"привет","window":"Word"}},"description":"Ввести текст в Word"}}
+
 Координаты — пиксели изображения. Размер изображения: {width}×{height}.
 Активное окно: «{active}».
 Последние шаги (для контекста):
@@ -344,7 +350,11 @@ class SkydiveAgent:
 
                 if act == "tool":
                     tool_name = str(action.get("name") or "").strip().casefold()
-                    tool_args = action.get("args") if isinstance(action.get("args"), dict) else {}
+                    raw_tool_args = action.get("args")
+                    if not isinstance(raw_tool_args, dict):
+                        raw_tool_args = action.get("arguments")
+                    tool_args = raw_tool_args if isinstance(raw_tool_args, dict) else {}
+                    tool_args = self._normalize_tool_args(tool_name, dict(tool_args), action, active)
                     if not tool_name or self.tool_executor is None:
                         history.append(f"{step}. инструмент {tool_name or '?'} недоступен")
                         continue
@@ -585,6 +595,101 @@ class SkydiveAgent:
             log.warning("Agent tool confirm failed: %s", exc)
             ok = False
         return (True, "") if ok else (False, "Пользователь отменил действие.")
+
+    @staticmethod
+    def _normalize_tool_args(
+        tool_name: str, args: dict[str, Any], action: dict[str, Any], active: str
+    ) -> dict[str, Any]:
+        """Be forgiving about where the model puts tool arguments.
+
+        Real alpha.19 test: the planner emitted
+        ``{"action":"tool","name":"open_app","args":{...}}`` with the app name
+        under a different key (or top-level), so open_app got no name.  Map
+        common aliases and top-level fields to the keys our tools expect.
+        """
+        out = dict(args)
+        desc = str(action.get("description") or "")
+        low_desc = desc.casefold()
+
+        def pick(*keys: str) -> Any:
+            for key in keys:
+                value = out.get(key)
+                if value not in (None, "", [], {}):
+                    return value
+            for key in keys:
+                value = action.get(key)
+                if value not in (None, "", [], {}):
+                    return value
+            return None
+
+        if tool_name == "open_app":
+            name = pick("name", "app", "application", "target", "title")
+            if not name:
+                for candidate in ("word", "excel", "notepad", "блокнот", "калькулятор", "discord", "chrome"):
+                    if candidate in low_desc:
+                        name = candidate
+                        break
+            if name:
+                out["name"] = str(name)
+        elif tool_name == "close_app":
+            name = pick("name", "app", "application", "target")
+            if not name:
+                for candidate in ("word", "excel", "notepad", "блокнот", "discord"):
+                    if candidate in low_desc:
+                        name = candidate
+                        break
+            if name:
+                out["name"] = str(name)
+        elif tool_name in {"browser_search", "web_search_open_first"}:
+            query = pick("query", "q", "text", "search", "prompt")
+            if not query and desc:
+                query = desc
+            if query:
+                out["query"] = str(query)
+            if not out.get("engine"):
+                out["engine"] = "google"
+        elif tool_name == "browser_open_url":
+            url = pick("url", "href", "link")
+            if not url:
+                m = re.search(r"https?://\S+", desc)
+                if m:
+                    url = m.group(0)
+            if url:
+                out["url"] = str(url)
+        elif tool_name == "browser_open_result":
+            index = pick("index", "number", "n", "position")
+            if index is not None:
+                out["index"] = index
+        elif tool_name in {"discord_toggle_mic", "discord_toggle_deafen"}:
+            state = pick("state", "mode", "action")
+            if not state:
+                if any(k in low_desc for k in ("выключ", "отключ", "mute", "off")):
+                    state = "off"
+                elif any(k in low_desc for k in ("включ", "on", "unmute")):
+                    state = "on"
+                else:
+                    state = "toggle"
+            out["state"] = str(state).casefold()
+        elif tool_name == "type_text":
+            text = pick("text", "value", "content", "string")
+            if text is not None:
+                out["text"] = str(text)
+            out["window"] = str(pick("window", "target") or out.get("window") or active or "")
+        elif tool_name == "press_key":
+            key = pick("key", "keys", "combo", "hotkey")
+            if key is not None:
+                out["key"] = str(key)
+            out["window"] = str(pick("window", "target") or out.get("window") or active or "")
+        elif tool_name == "vision_click":
+            description = pick("description", "target", "text", "element", "label")
+            if not description:
+                description = desc
+            if description:
+                out["description"] = str(description)
+            out["window"] = str(pick("window", "target") or out.get("window") or active or "")
+        elif tool_name.startswith("youtube_"):
+            pass
+        return out
 
     async def _execute(self, act: str, action: dict[str, Any], shot: Any, overlay: Any | None) -> str:
         if act == "click":

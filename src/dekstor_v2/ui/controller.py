@@ -325,6 +325,25 @@ class AppController(QObject):
             if operator_hint(cleaned) and self._should_use_v3_operator(text):
                 if await self._maybe_run_v3_operator(text, "text", target):
                     return
+            # Alpha.15+: when Agent mode is the default, typed action tasks
+            # (without "!" and without a keyword hint) also belong to V3.
+            # Before this, a typed "открой Word..." fell through to the regular
+            # AI chat, which has no computer control, and answered "я не могу".
+            operator_cfg = getattr(self.config, "operator", None)
+            if (
+                operator_cfg is not None
+                and getattr(operator_cfg, "enabled", False)
+                and bool(getattr(operator_cfg, "agent_default", True))
+            ):
+                try:
+                    from ..operator.skydive import is_chat_only_task
+
+                    typed_action_task = not is_chat_only_task(cleaned)
+                except Exception:
+                    typed_action_task = False
+                if typed_action_task:
+                    if await self._maybe_run_v3_operator(text, "text", target, force=True):
+                        return
             route = await self.ctx.router.route_text(text, source=source, target_window=target)
             if route.result is not None:
                 self._record_local_trace(route, text, source, target)
@@ -1505,9 +1524,11 @@ class AppController(QObject):
             intent = None
         return should_use_operator(cleaned, intent)
 
-    async def _maybe_run_v3_operator(self, text: str, source: str, target: str) -> bool:
+    async def _maybe_run_v3_operator(
+        self, text: str, source: str, target: str, *, force: bool = False
+    ) -> bool:
         """Run the V3 operator when it owns the command; True means handled."""
-        if not self._should_use_v3_operator(text):
+        if not force and not self._should_use_v3_operator(text):
             return False
         try:
             cleaned, _ = strip_wake_word(text, self.config.voice.wake_words)
