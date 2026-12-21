@@ -1,0 +1,21 @@
+# Voice is optional: the app starts and works as text + SAPI5 without it.
+# Vosk publishes wheels for Python 3.11–3.13; on newer Python skip Vosk.
+vosk>=0.3.45; sys_platform == "win32" and python_version < "3.14"
+sounddevice>=0.4.6; sys_platform == "win32"
+pyttsx3>=2.90; sys_platform == "win32"
+edge-tts>=6.1; sys_platform == "win32"
+
+# Python 3.12/3.13 local speech stack (Piper in-process + Silero VAD ONNX).
+# On Python 3.15 wheels are not available; the app falls back to piper.exe
+# and energy VAD.
+piper-tts>=1.9,<2; sys_platform == "win32" and python_version >= "3.12"
+onnxruntime>=1.20; sys_platform == "win32" and python_version >= "3.12"
+
+# Vision/OCR for buttons without a UIA name: Windows.Media.Ocr via WinRT.
+winrt-runtime>=4.2; sys_platform == "win32" and python_version >= "3.12"
+winrt-Windows.Media.Ocr; sys_platform == "win32" and python_version >= "3.12"
+winrt-Windows.Graphics.Imaging; sys_platform == "win32" and python_version >= "3.12"
+winrt-Windows.Storage.Streams; sys_platform == "win32" and python_version >= "3.12"
+winrt-Windows.Globalization; sys_platform == "win32" and python_version >= "3.12"
+winrt-Windows.Foundation; sys_platform == "win32" and python_version >= "3.12"
+winrt-Windows.Foundation.Collections; sys_platform == "win32" and python_version >= "3.12"

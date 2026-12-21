@@ -1,0 +1,77 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dekstor-v2"
+version = "2.13.0"
+description = "Dekstor V2 — Windows voice assistant and AI desktop companion"
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+license = { text = "Proprietary" }
+authors = [{ name = "Dekstor" }]
+dependencies = [
+    "PySide6>=6.6,<6.13",
+    "pydantic>=2.6,<3",
+    "loguru>=0.7,<1",
+    "httpx>=0.27,<1",
+    "keyring>=24,<27",
+    "psutil>=5.9,<8",
+    "APScheduler>=3.10,<4",
+    "Pillow>=10",
+]
+
+[project.optional-dependencies]
+windows = [
+    "pywin32>=306; sys_platform == 'win32'",
+    "pycaw>=20240210; sys_platform == 'win32'",
+    "winshell>=0.6; sys_platform == 'win32'",
+    "pynput>=1.7; sys_platform == 'win32'",
+    "keyboard>=0.13; sys_platform == 'win32'",
+    "pyautogui>=0.9.54; sys_platform == 'win32'",
+]
+voice = [
+    "vosk>=0.3.45; python_version < '3.14'",
+    "sounddevice>=0.4.6",
+    "pyttsx3>=2.90",
+    "edge-tts>=6.1",
+]
+obs = ["obs-websocket-py>=1.0"]
+dev = [
+    "pytest>=8",
+    "pytest-qt>=4.4",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+dekstor = "dekstor_v2.__main__:main"
+
+[project.gui-scripts]
+dekstor-v2 = "dekstor_v2.__main__:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+dekstor_v2 = [
+    "resources/*.json",
+    "resources/*.qss",
+    "resources/*.ico",
+    "resources/*.png",
+    "resources/i18n/*.json",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"

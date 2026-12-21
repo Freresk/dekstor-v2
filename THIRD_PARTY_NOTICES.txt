@@ -1,0 +1,34 @@
+Dekstor V2 — сторонние компоненты
+=================================
+
+Dekstor V2 использует следующие открытые компоненты. Полные тексты лицензий
+поставляются соответствующими пакетами и доступны на их официальных страницах.
+
+- Python — PSF License.
+- PySide6 / Qt 6 — LGPL-3.0 (варианты GPL-2.0/GPL-3.0).
+- Vosk API и компактная русская модель vosk-model-small-ru-0.22 —
+  Apache License 2.0, Alpha Cephei / Vosk.
+- edge-tts — LGPL-3.0-only AND MIT.
+- pyttsx3 — MPL-2.0.
+- PyAutoGUI — BSD.
+- pynput — LGPL-3.0.
+- Pillow — HPND.
+- Piper (rhasspy/piper, piper1-gpl / piper-tts) — MIT; голоса ru_RU-dmitri-medium
+  и ru_RU-irina-medium — из rhasspy/piper-voices, лицензия голоса указана в
+  репозитории Piper Voices.
+- Silero VAD — MIT (snakers4/silero-vad).
+- Windows Runtime Python projections (winrt, winrt-runtime) — MIT;
+  Windows.Media.Ocr — встроенный компонент Windows.
+- feedparser — BSD-2-Clause.
+- uiautomation — Apache-2.0.
+- comtypes — MIT.
+- keyring — MIT.
+- APScheduler — MIT.
+- SQLite — Public Domain.
+- DeepSeek API — управляется условиями DeepSeek; API-ключ пользователя
+  не входит в установщик.
+- Microsoft Edge-TTS — онлайн-сервис Microsoft; использование регулируется
+  условиями Microsoft.
+
+Названия и товарные знаки принадлежат их владельцам. Компоненты поставляются
+«как есть», без гарантий.
