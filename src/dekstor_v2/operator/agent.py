@@ -276,10 +276,23 @@ class V3Operator:
             if not window:
                 raise OperatorVisionError("Не удалось определить окно для ввода текста.")
             found = await type_text_in_window(text, window=window)
-            message = (
-                f"Ввёл текст ({len(text)} симв.) в окно «{found.get('window') or window}». "
-                "Enter не нажимал."
-            )
+            verification = str(found.get("verification") or "")
+            if verification.endswith("_com_verified"):
+                message = (
+                    f"Ввёл текст ({len(text)} симв.) в окно «{found.get('window') or window}» "
+                    "и проверил его в документе/ячейке. Enter не нажимал."
+                )
+            elif verification == "clipboard_paste":
+                message = (
+                    f"Отправил текст ({len(text)} симв.) в окно «{found.get('window') or window}» "
+                    "через буфер обмена. Автопроверка недоступна — проверьте, появился ли текст. "
+                    "Enter не нажимал."
+                )
+            else:
+                message = (
+                    f"Ввёл текст ({len(text)} симв.) в окно «{found.get('window') or window}». "
+                    "Enter не нажимал."
+                )
             return True, message, dict(found), "text.type"
         if action == "press_key":
             key = str(args.get("key") or "").strip()

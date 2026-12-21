@@ -215,8 +215,11 @@ class AppController(QObject):
         log.debug("Controller starting (tray=%s)", self.tray is not None)
         self.window.set_tray_available(self.tray is not None)
         if self.tray is not None:
-            if QSystemTrayIcon.isSystemTrayAvailable():
+            tray_available = QSystemTrayIcon.isSystemTrayAvailable()
+            log.info("System tray available=%s", tray_available)
+            if tray_available:
                 self.tray.show()
+                log.info("Tray icon shown: %s", APP_NAME)
             else:
                 self.window.set_tray_available(False)
                 self.tray = None

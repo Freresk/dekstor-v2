@@ -242,10 +242,16 @@ async def _try_office_com_type(text: str, title: str) -> str:
             if "word" in low:
                 app = win32com.client.GetActiveObject("Word.Application")
                 app.Selection.TypeText(text)
-                return "word_com"
+                actual = str(app.ActiveDocument.Content.Text)
+                if text.strip() and text.strip() not in actual:
+                    raise RuntimeError("Word: вставленный текст не найден при проверке")
+                return "word_com_verified"
             app = win32com.client.GetActiveObject("Excel.Application")
             app.ActiveCell.Value = text
-            return "excel_com"
+            actual = str(app.ActiveCell.Value)
+            if text.strip() and text.strip() not in actual:
+                raise RuntimeError("Excel: вставленный текст не найден при проверке")
+            return "excel_com_verified"
         finally:
             pythoncom.CoUninitialize()
 
