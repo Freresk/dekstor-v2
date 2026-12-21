@@ -67,6 +67,8 @@ def test_vision_click_plan_and_window_guards():
     from dekstor_v2.operator.vision import OperatorVisionError, guard_window
 
     guard_window("Discord")
+    guard_window("Открытие - Microsoft Word")
+    guard_window("Документ1 - Word")
     try:
         guard_window("Сбербанк Онлайн — вход")
     except OperatorVisionError:
@@ -99,6 +101,37 @@ def test_close_app_requires_confirmation():
     decision = evaluate_operator_action("close_app")
     assert decision.allowed and decision.needs_confirmation
     assert not evaluate_operator_action("close_app", mode="recommend").allowed
+
+
+def test_discord_toggle_mic_clicks_icon_and_verifies_with_vision(monkeypatch):
+    cfg = _config("deepseek")
+    states = iter([False, True])
+    calls = {"ask": 0, "click": 0, "hotkey": 0}
+
+    class FakeCV:
+        def __init__(self, *a, **k):
+            pass
+
+        async def ask(self, question, window=""):
+            calls["ask"] += 1
+            return {"muted": next(states, True), "reason": "test"}
+
+        async def click(self, description, window="", **k):
+            calls["click"] += 1
+            return {"found": True, "x": 1, "y": 2, "window": window}
+
+    monkeypatch.setattr("dekstor_v2.operator.agent.CloudVision", FakeCV)
+    op = V3Operator(config_provider=lambda: cfg, deepseek=object(), ollama=None)
+
+    async def scenario():
+        ok, message, details, label = await op._execute("discord_toggle_mic", {"state": "off"})
+        assert ok and label == "discord.toggle_mic.vision"
+        assert details["verification"] == "vision_state_after_click"
+        assert details["muted"] is True and details["before_muted"] is False
+        assert calls == {"ask": 2, "click": 1, "hotkey": 0}
+        assert "проверено зрением" in message
+
+    asyncio.run(scenario())
 
 
 def test_sequence_plan_validation():

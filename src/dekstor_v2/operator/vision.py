@@ -31,7 +31,7 @@ class OperatorVisionError(RuntimeError):
 
 
 _FORBIDDEN_WINDOW_WORDS = (
-    "bank", "банк", "сбер", "тинькофф", "альфа-банк", "втб", "открытие",
+    "bank", "банк", "сбер", "тинькофф", "альфа-банк", "втб", "банк открытие", "открытие банк",
     "password", "пароль", "1password", "keepass", "bitwarden",
     "uac", "контроль учетных записей", "user account control",
     "payment", "оплат", "banking", "secure desktop", "экран блокировки",
@@ -206,6 +206,7 @@ async def type_text_in_window(
                 "(плитка «Новый документ» / «Пустая книга»)."
             )
     old_clipboard = ""
+    low_title = (title or "").casefold()
     # Word/Excel: direct COM insertion into the *active* Office instance is
     # more reliable than clipboard paste.  Real user video showed Word opened
     # but text absent despite a "success" from the clipboard path.  Use a
@@ -597,6 +598,31 @@ class CloudVision:
             "height": shot.height,
             "shot": str(shot.path),
         }
+
+    async def ask(self, question: str, window: str = "") -> dict[str, Any]:
+        """Ask a visual state question about a window; returns parsed JSON.
+
+        Used e.g. to verify whether the Discord microphone icon is muted after
+        a mouse click.  Only the selected DeepSeek vision model is called.
+        """
+        if (window or "").strip():
+            guard_window(window)
+            found = find_window(window)
+            if found is not None:
+                _focus_window(found[0])
+                await asyncio.sleep(0.3)
+        shot = capture_window(window)
+        guard_window(shot.title)
+        full_question = (
+            f"На изображении окно «{shot.title}» размером {shot.width}×{shot.height} пикселей.\n"
+            f"{question}\n"
+            "Верни ТОЛЬКО валидный JSON-объект с короткими полями, без markdown и пояснений."
+        )
+        raw = await self._ask(shot, full_question)
+        try:
+            return _parse_json_object(raw)
+        except Exception as exc:
+            raise OperatorVisionError(f"Vision вернула не JSON: {str(raw)[:200]}") from exc
 
     async def click(self, description: str, window: str = "", *, double: bool = False) -> dict[str, Any]:
         located = await self.locate(description, window)

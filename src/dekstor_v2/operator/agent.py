@@ -226,6 +226,13 @@ class V3Operator:
             if state not in {"on", "off", "toggle"}:
                 state = "toggle"
             hotkey = str(getattr(op, "discord_mute_hotkey", "ctrl+shift+m") or "ctrl+shift+m")
+            provider = str(getattr(op, "provider", "deepseek") or "deepseek").casefold()
+            if provider == "deepseek":
+                try:
+                    found = await self._discord_toggle_by_mouse("mic", state)
+                    return True, str(found.get("message")), dict(found), "discord.toggle_mic.vision"
+                except Exception as exc:
+                    log.warning("Discord mic mouse toggle failed; falling back to hotkey: %s", exc)
             found = await self._get_profiles().discord_toggle_mic(hotkey=hotkey, state=state)
             return True, str(found.get("message") or "Discord: микрофон переключён."), dict(found), "discord.toggle_mic"
         if action == "discord_toggle_deafen":
@@ -233,6 +240,13 @@ class V3Operator:
             if state not in {"on", "off", "toggle"}:
                 state = "toggle"
             hotkey = str(getattr(op, "discord_deafen_hotkey", "ctrl+shift+d") or "ctrl+shift+d")
+            provider = str(getattr(op, "provider", "deepseek") or "deepseek").casefold()
+            if provider == "deepseek":
+                try:
+                    found = await self._discord_toggle_by_mouse("deafen", state)
+                    return True, str(found.get("message")), dict(found), "discord.toggle_deafen.vision"
+                except Exception as exc:
+                    log.warning("Discord deafen mouse toggle failed; falling back to hotkey: %s", exc)
             found = await self._get_profiles().discord_toggle_deafen(hotkey=hotkey, state=state)
             return True, str(found.get("message") or "Discord: наушники переключены."), dict(found), "discord.toggle_deafen"
         if action == "tanks_launch_play":
@@ -421,6 +435,79 @@ class V3Operator:
             log.warning("V3 open_app: Enter fallback failed for %s: %s", name, exc)
         log.warning("V3 open_app: новый документ %s не открылся (окно осталось «%s»)", name, title)
         return found
+
+    async def _discord_toggle_by_mouse(self, kind: str, state: str) -> dict[str, Any]:
+        """Toggle Discord mic/deafen by clicking the icon (mouse), not a hotkey.
+
+        User testing on alpha.11 confirmed the Ctrl+Shift+M hotkey is not
+        delivered in this environment, while mouse clicks work.  We click the
+        icon and verify the resulting state with DeepSeek vision.
+        """
+        cv = self._get_cloud_vision()
+        is_mic = kind == "mic"
+        label = "микрофон" if is_mic else "наушники (deafen)"
+        icon_desc = (
+            "иконка микрофона (кнопка Mute/Unmute) в левом нижнем углу окна Discord"
+            if is_mic
+            else "иконка наушников (кнопка Deafen/Undeafen) в левом нижнем углу окна Discord"
+        )
+        question = (
+            ("Сейчас в Discord микрофон ВЫКЛЮЧЕН (иконка перечёркнута/красная) или ВКЛЮЧЁН (обычная)? "
+             if is_mic
+             else "Сейчас в Discord наушники (Deafen) ВЫКЛЮЧЕНЫ/заглушены (иконка перечёркнута/красная) или ВКЛЮЧЕНЫ (обычная)? ")
+            + 'Верни JSON: {"muted": true|false, "reason": "кратко"}'
+        )
+        want: bool | None = {"off": True, "on": False}.get(state)
+
+        async def read_state() -> bool | None:
+            try:
+                data = await cv.ask(question, window="Discord")
+                value = data.get("muted")
+                if isinstance(value, bool):
+                    return value
+                if isinstance(value, str):
+                    low = value.casefold()
+                    if low in {"true", "yes", "1", "выключен", "выключены", "muted"}:
+                        return True
+                    if low in {"false", "no", "0", "включен", "включены", "unmuted"}:
+                        return False
+            except Exception as exc:
+                log.warning("Discord vision state check failed: %s", exc)
+            return None
+
+        before = await read_state()
+        if want is not None and before is want:
+            return {
+                "message": f"Discord: {label} уже {'выключен' if want else 'включён'} (проверено зрением).",
+                "window": "Discord",
+                "muted": before,
+                "verification": "vision_state",
+            }
+        await cv.click(icon_desc, window="Discord")
+        await asyncio.sleep(1.4)
+        after = await read_state()
+        if want is not None and after is not None and after is not want:
+            # First click toggled the wrong way (e.g. initial state read was
+            # wrong). Click once more and verify again.
+            await cv.click(icon_desc, window="Discord")
+            await asyncio.sleep(1.4)
+            after = await read_state()
+        if want is not None and after is not None and after is not want:
+            raise OperatorVisionError(
+                f"Не удалось {'выключить' if want else 'включить'} {label}: "
+                f"после клика зрение видит состояние {'выключен' if after else 'включён'}."
+            )
+        if after is want and want is not None:
+            message = f"Discord: {label} {'выключен' if want else 'включён'} — нажал иконку мышью, состояние проверено зрением."
+        else:
+            message = f"Discord: нажал иконку {label} мышью; состояние зрением не подтверждено — проверьте."
+        return {
+            "message": message,
+            "window": "Discord",
+            "muted": after,
+            "before_muted": before,
+            "verification": "vision_state_after_click" if after is not None else "mouse_click",
+        }
 
     # ------------------------------------------------------------------ run
     async def run(

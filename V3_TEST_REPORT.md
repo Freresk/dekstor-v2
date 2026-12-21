@@ -12,6 +12,7 @@
 | alpha.9 | COM-ввод Word/Excel + clipboard 2 с; focus fallbacks (strict, minimize/restore, AttachThreadInput) | Discord-тест пользователя 23:03–23:04 |
 | alpha.10 | readback-проверка Word/Excel после COM; честное сообщение при clipboard; лог трея; close/minimize без скрытия в трей | установлена, ждёт запуска пользователем |
 | alpha.11 | авто-открытие плитки Word/Excel через зрение; «Вставить» мышью на ленте; guard стартового экрана; fix local/hybrid vision_click; ярлык через cmd.exe | установлена, ждёт проверки |
+| alpha.12 | fix `NameError: low_title`; guard не блокирует «Открытие» Word; Discord mic/deafen кликом мыши с проверкой состояния зрением; TEMP launcher в `%USERPROFILE%\DekstorV3Test\temp` | установлена, ждёт запуска |
 
 Автотесты: **112 passed**. Установщики alpha.9/alpha.10 опубликованы как pre-release в https://github.com/Freresk/dekstor-v2/releases .
 Установленный локально exe — **alpha.10** (`.v3install\DekstorV3Test.exe`, 3.0.0.10).
@@ -40,6 +41,11 @@
 **Попытка самотестирования через CUA (23:19–23:23):**
 - CUA получил доступ к V3 и успешно отправлял команды в чат V3, но V3, запущенный из DSH/через explorer-дочерний процесс, наследует песочницу DSH: Word не может создать рабочий файл (TEMP с DENY-ACL / ограничения), а CUA-launch напрямую не стартует. Поэтому корректно проверить alpha.11 Word-сценарий без запуска V3 пользователем не удалось.
 - В ходе проверки обнаружено: старая цель ярлыка `.cmd` вызывала предупреждение «Открыть файл — предупреждение системы безопасности»; исправлено: ярлык теперь `cmd.exe /c launch-v3.cmd`.
+
+**Тест alpha.11 пользователем (23:29–23:34):**
+- `выключи микрофон` → лог success по Ctrl+Shift+M, но иконка не изменилась: **горячая клавиша не доставляется**. В alpha.12 — клик мышью по иконке + проверка состояния зрением.
+- `создай новый документ Word и напиши «дима»` → Word уже был открыт («Документ1 - Word»), но `type_text` упал с `NameError: low_title` (исправлено в alpha.12); авто-открытие плитки получило false-positive guard по слову «Открытие» (исправлено).
+- Word при открытии показывал ошибку TEMP (папка `.v3install\data\temp` имеет DENY-ACL песочницы DSH, унаследованную Word); alpha.12 переносит TEMP launcher в `%USERPROFILE%\DekstorV3Test\temp` (ACL чистая).
 
 **До alpha.9 (DSH-тесты, без пользовательского ввода):**
 - DeepSeek/локальный планировщик, fallback; Local-only без вызова DeepSeek (ornith:9b; холодный поиск — fallback, тёплые mic/tanks 0.9–1.4 с).

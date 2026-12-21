@@ -1,6 +1,6 @@
 # Dekstor V3 Test — руководство тестовой версии
 
-Версия: **3.0.0-alpha.11**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
+Версия: **3.0.0-alpha.12**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
 
 ## Что уже есть в этой alpha
 
@@ -97,6 +97,7 @@
 - **alpha.9** (собрана; установка после закрытия alpha.7): Word/Excel `type_text` через COM (надёжная вставка) с fallback на clipboard; clipboard удерживается 2 с; фокус — strict + AttachThreadInput + minimize/restore. Автотесты: **112 passed**.
 - **alpha.10**: после COM-вставки Word/Excel текст читается обратно и сверяется (защита от ложного «Ввёл текст»); при clipboard-fallback сообщение честно говорит «автопроверка недоступна — проверьте текст»; в лог добавлена строка `System tray available=... / Tray icon shown`. Установка — после закрытия работающего экземпляра.
 - **alpha.11**: если задача просит создать/написать, `open_app Word/Excel` сам открывает пустой документ/книгу кликом по плитке «Новый документ»/«Пустая книга» через зрение (Ctrl+N на стартовом экране Word не работал — подтверждено тестом alpha.10); при неудаче — Enter; `type_text` запрещён на стартовом экране Word/Excel (честная ошибка вместо ложного ввода); для Word/Excel в `type_text` вместо Ctrl+V сначала пробуется **клик мышью по кнопке «Вставить» на ленте** (видео alpha.10 показало, что Ctrl+N и Ctrl+V не доставляются, а мышь работает), fallback — буфер; исправлен пропущенный return в local/hybrid `vision_click` (не вызывает облако); ярлык через `cmd.exe` без предупреждения безопасности.
+- **alpha.12** (по результатам теста alpha.11 пользователем 23:29–23:34): исправлен `NameError: low_title` в `type_text` (из-за него текст не вводился); `guard_window` больше не блокирует Word из-за слова «Открытие» (окно/диалог Word); **Discord mic/deafen — клик мышью по иконке + проверка состояния зрением** (горячая клавиша Ctrl+Shift+M не доставлялась — микрофон не выключался); TEMP launcher перенесён в `%USERPROFILE%\DekstorV3Test\temp` вне workspace, чтобы Word не падал с «не удалось создать рабочий файл. Проверьте переменную среды TEMP» (папка установки имела DENY-ACL песочницы DSH).
 - Автотесты: **112 passed** (полный прогон после исправлений alpha.8).
 - Вживую:
   - DeepSeek-планировщик корректно определяет действия: `web_search_open_first`, `browser_search`, `browser_open_result`, `discord_toggle_mic off`, `youtube_first_video`, `tanks_launch_play`, `chat`, `unsupported` для выключения ПК.
@@ -133,6 +134,6 @@
 ## Файлы
 
 - План: `V3_TEST_VERSION_PLAN.md`.
-- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.11.exe`.
+- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.12.exe`.
 - Лог: `<папка установки>\data\logs\dekstor.log` (текущая тестовая установка — `.v3install\data\logs\dekstor.log`).
 - Конфиг: `<папка установки>\data\config.json`.
