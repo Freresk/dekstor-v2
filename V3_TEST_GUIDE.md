@@ -35,6 +35,7 @@
 ## Как запускать V3
 
 - Ярлык **Dekstor V3 Test** на рабочем столе (после установки).
+- Ярлык запускает `launch-v3.cmd`: он задаёт `TEMP/TMP = <папка установки>\data\temp` и запускает `DekstorV3Test.exe`. Это обходит ошибку PyInstaller «Could not create temporary directory!» и не зависит от системной папки Temp. Если ярлык когда-то указывал напрямую на exe и появлялась эта ошибка — пересоздайте ярлык/переустановите alpha.8+ или запустите `launch-v3.cmd` из папки установки.
 - V3 Test **portable** в этой alpha: рядом с `DekstorV3Test.exe` лежит `portable.flag`, поэтому все данные лежат в `<папка установки>\data`:
   - у текущей тестовой установки — `C:\Users\PC\Documents\deepseek-harness\default-workspace\.v3install\data\`;
   - там `config.json`, `logs\dekstor.log`, `cache\browser-profile`, `screenshots`, `dekstor.db`;
