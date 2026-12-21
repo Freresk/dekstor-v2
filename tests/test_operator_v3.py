@@ -528,3 +528,21 @@ def test_skydive_chat_typing_requires_confirmation():
         assert not bad and "запрещ" in why3.casefold() or "недоступ" in why3.casefold() or why3
 
     asyncio.run(scenario())
+
+
+def test_agent_mode_refuses_local_provider_without_calling_deepseek():
+    cfg = _config("local")
+
+    class BoomDeepSeek:
+        async def complete(self, *a, **k):
+            raise AssertionError("Agent mode must not call DeepSeek in local mode")
+
+    op = V3Operator(config_provider=lambda: cfg, deepseek=BoomDeepSeek(), ollama=object())
+
+    async def scenario():
+        res = await op.run_agent("открой настройки")
+        assert res.success is False
+        assert "DeepSeek" in res.message
+        assert res.steps == ["agent:provider_unsupported"]
+
+    asyncio.run(scenario())

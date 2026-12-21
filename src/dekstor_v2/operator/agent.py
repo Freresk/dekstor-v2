@@ -721,6 +721,18 @@ class V3Operator:
 
         started = time.perf_counter()
         op = self._operator_config()
+        provider = str(getattr(op, "provider", "deepseek") or "deepseek").casefold()
+        if provider != "deepseek":
+            return OperatorResult(
+                success=False,
+                message=(
+                    "Режим «Агент» пока работает только с провайдером DeepSeek "
+                    "(облачное зрение). Переключите провайдера в настройках ИИ-оператора V3."
+                ),
+                steps=["agent:provider_unsupported"],
+                planner="v3:skydive",
+                action="agent",
+            )
         agent = SkydiveAgent(
             self.deepseek,
             max_steps=max(12, int(getattr(op, "max_steps", 12) or 12)),
