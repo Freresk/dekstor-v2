@@ -1022,6 +1022,8 @@ class VisionOperatorService:
         if not (left <= screen_x < right and top <= screen_y < bottom):
             raise VisionError("Окно переместилось — координаты клика устарели. Повторите команду.")
         try:
-            pyautogui.click(screen_x, screen_y)
+            from ...operator.desktop_input import send_click
+
+            send_click(screen_x, screen_y)
         except Exception as exc:
-            raise VisionError(f"pyautogui не смог кликнуть: {exc}") from exc
+            raise VisionError(f"Не удалось кликнуть: {exc}") from exc

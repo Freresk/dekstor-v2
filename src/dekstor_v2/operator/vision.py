@@ -153,11 +153,10 @@ def _focus_window(hwnd: int, *, strict: bool = False) -> None:
 
 def _click_point(left: int, top: int, x: int, y: int, *, double: bool = False) -> None:
     try:
+        from .desktop_input import send_click
+
         px, py = int(left) + int(x), int(top) + int(y)
-        if double:
-            pyautogui.doubleClick(px, py, interval=0.12)
-        else:
-            pyautogui.click(px, py)
+        send_click(px, py, double=double)
     except Exception as exc:
         raise OperatorVisionError(f"Не удалось кликнуть: {exc}") from exc
 

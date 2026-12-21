@@ -92,6 +92,31 @@ class ConfirmationRequest:
     result: bool = False
 
 
+def should_show_activity(route) -> bool:
+    """Whether the transient status toast under the composer is useful.
+
+    Plain AI answers (explain/chat/ask) and long answers already live in the
+    chat; showing them again in the bottom panel only wastes space.
+    """
+    result = getattr(route, "result", None)
+    if result is None:
+        return False
+    message = str(getattr(result, "message", "") or "").strip()
+    if not message:
+        return False
+    data = getattr(result, "data", None)
+    details = data.get("details") if isinstance(data, dict) else None
+    if isinstance(details, dict):
+        if details.get("guidance"):
+            return False
+        action = str(details.get("action") or "").casefold()
+        if action in {"explain", "chat", "ask", "agent:explain", "agent:chat", "agent:ask"}:
+            return False
+    if len(message) > 280:
+        return False
+    return True
+
+
 class AppController(QObject):
     confirm_requested = Signal(str, str, object)
     hotkey_fired = Signal(str, object)
@@ -682,10 +707,14 @@ class AppController(QObject):
         self._capture_remote(message)
         if to_chat:
             self.bus.assistant_message.emit("assistant", message)
-        self.window.add_feed(
-            f"{route.command_name or 'Dekstor'}: {message}",
-            result.success,
-        )
+        # Ordinary AI answers (explain/chat/ask) are already shown in the chat;
+        # duplicating a huge "ИИ-оператор V3: ..." panel under the composer eats
+        # half the screen.  Only short action statuses get the transient toast.
+        if should_show_activity(route):
+            self.window.add_feed(
+                f"{route.command_name or 'Dekstor'}: {message}",
+                result.success,
+            )
         action_results = getattr(result, "action_results", []) or []
         has_speak_action = any(
             isinstance(item, dict) and str(item.get("type", "")) == "speak"

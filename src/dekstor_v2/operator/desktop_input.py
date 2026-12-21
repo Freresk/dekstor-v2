@@ -22,6 +22,15 @@ _KEYEVENTF_KEYUP = 0x0002
 _KEYEVENTF_UNICODE = 0x0004
 _KEYEVENTF_EXTENDEDKEY = 0x0001
 _INPUT_KEYBOARD = 1
+_INPUT_MOUSE = 0
+_MOUSEEVENTF_MOVE = 0x0001
+_MOUSEEVENTF_LEFTDOWN = 0x0002
+_MOUSEEVENTF_LEFTUP = 0x0004
+_MOUSEEVENTF_RIGHTDOWN = 0x0008
+_MOUSEEVENTF_RIGHTUP = 0x0010
+_MOUSEEVENTF_WHEEL = 0x0800
+_MOUSEEVENTF_ABSOLUTE = 0x8000
+_MOUSEEVENTF_VIRTUALDESK = 0x4000
 
 _USER32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
 
@@ -98,6 +107,39 @@ def _send_inputs(inputs: list[_INPUT]) -> None:
     sent = _USER32.SendInput(len(inputs), ctypes.byref(array), ctypes.sizeof(_INPUT))
     if sent != len(inputs):
         raise RuntimeError(f"SendInput отправил {sent} из {len(inputs)} событий")
+
+
+def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> _INPUT:
+    inp = _INPUT()
+    inp.type = _INPUT_MOUSE
+    inp.mi = _MOUSEINPUT(
+        dx=dx,
+        dy=dy,
+        mouseData=ctypes.c_uint32(data).value,
+        dwFlags=flags,
+        time=0,
+        dwExtraInfo=0,
+    )
+    return inp
+
+
+def _abs_mouse_coords(x: int, y: int) -> tuple[int, int]:
+    """Convert pixels to the 0..65535 absolute coordinate space."""
+    vx = _USER32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
+    vy = _USER32.GetSystemMetrics(77)
+    vw = _USER32.GetSystemMetrics(78)
+    vh = _USER32.GetSystemMetrics(79)
+    if vw <= 0 or vh <= 0:
+        vx = vy = 0
+        vw, vh = _USER32.GetSystemMetrics(0), _USER32.GetSystemMetrics(1)
+    nx = int(round((int(x) - vx) * 65535 / max(1, vw - 1)))
+    ny = int(round((int(y) - vy) * 65535 / max(1, vh - 1)))
+    return max(0, min(65535, nx)), max(0, min(65535, ny))
+
+
+def _mouse_move_abs(x: int, y: int) -> None:
+    nx, ny = _abs_mouse_coords(x, y)
+    _send_inputs([_mouse_event(_MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK, nx, ny)])
 
 
 def _vk_event(vk: int, *, up: bool = False) -> _INPUT:
@@ -195,34 +237,75 @@ def send_key_combo(combo: str) -> None:
 
 
 def send_click(x: int, y: int, *, button: str = "left", double: bool = False) -> None:
-    """Move the pointer and click; uses pyautogui (mouse injection is proven)."""
-    import pyautogui
+    """Move the pointer and click using SendInput (mouse events).
 
+    Keyboard SendInput worked in real user sessions, while legacy
+    pyautogui/mouse_event clicks often did not land (icons/taskbar/mic were
+    missed).  Absolute SendInput mouse events with explicit down/up are used
+    now; pyautogui remains only as an exception fallback.
+    """
     px, py = int(x), int(y)
-    pyautogui.moveTo(px, py, duration=0.08)
-    if button == "right":
-        pyautogui.rightClick(px, py)
-    elif double:
-        pyautogui.doubleClick(px, py, interval=0.1)
-    else:
-        pyautogui.click(px, py)
-    time.sleep(0.12)
+    right = button == "right"
+    down = _MOUSEEVENTF_RIGHTDOWN if right else _MOUSEEVENTF_LEFTDOWN
+    up = _MOUSEEVENTF_RIGHTUP if right else _MOUSEEVENTF_LEFTUP
+    try:
+        _mouse_move_abs(px, py)
+        time.sleep(0.08)
+        _send_inputs([_mouse_event(down)])
+        time.sleep(0.06)
+        _send_inputs([_mouse_event(up)])
+        if double:
+            time.sleep(0.09)
+            _send_inputs([_mouse_event(down)])
+            time.sleep(0.05)
+            _send_inputs([_mouse_event(up)])
+        time.sleep(0.12)
+    except Exception:
+        import pyautogui
+
+        pyautogui.moveTo(px, py, duration=0.08)
+        if right:
+            pyautogui.rightClick(px, py)
+        elif double:
+            pyautogui.doubleClick(px, py, interval=0.1)
+        else:
+            pyautogui.click(px, py)
+        time.sleep(0.12)
 
 
 def send_scroll(x: int, y: int, delta: int) -> None:
-    import pyautogui
+    try:
+        _mouse_move_abs(int(x), int(y))
+        time.sleep(0.05)
+        _send_inputs([_mouse_event(_MOUSEEVENTF_WHEEL, 0, 0, int(delta) * 120)])
+        time.sleep(0.15)
+    except Exception:
+        import pyautogui
 
-    pyautogui.moveTo(int(x), int(y), duration=0.05)
-    pyautogui.scroll(int(delta))
-    time.sleep(0.15)
+        pyautogui.moveTo(int(x), int(y), duration=0.05)
+        pyautogui.scroll(int(delta))
+        time.sleep(0.15)
 
 
 def send_drag(x1: int, y1: int, x2: int, y2: int) -> None:
-    import pyautogui
+    try:
+        _mouse_move_abs(int(x1), int(y1))
+        time.sleep(0.08)
+        _send_inputs([_mouse_event(_MOUSEEVENTF_LEFTDOWN)])
+        steps = 12
+        for i in range(1, steps + 1):
+            nx = int(round(x1 + (x2 - x1) * i / steps))
+            ny = int(round(y1 + (y2 - y1) * i / steps))
+            _mouse_move_abs(nx, ny)
+            time.sleep(0.025)
+        _send_inputs([_mouse_event(_MOUSEEVENTF_LEFTUP)])
+        time.sleep(0.2)
+    except Exception:
+        import pyautogui
 
-    pyautogui.moveTo(int(x1), int(y1), duration=0.08)
-    pyautogui.dragTo(int(x2), int(y2), duration=0.35, button="left")
-    time.sleep(0.2)
+        pyautogui.moveTo(int(x1), int(y1), duration=0.08)
+        pyautogui.dragTo(int(x2), int(y2), duration=0.35, button="left")
+        time.sleep(0.2)
 
 
 def cursor_pos() -> tuple[int, int]:

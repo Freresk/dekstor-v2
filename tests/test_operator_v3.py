@@ -789,3 +789,25 @@ def test_parse_json_object_salvages_first_complete_object():
     assert a["action"] == "click"
     b = _parse_json_object('{"action":"tool","name":"open_app","args":{"name":"Word"}}|}')
     assert b["name"] == "open_app"
+
+
+def test_activity_toast_hidden_for_plain_ai_answers():
+    from types import SimpleNamespace
+
+    from dekstor_v2.ui.controller import should_show_activity
+
+    guidance = SimpleNamespace(
+        result=SimpleNamespace(
+            message="Квантовая физика — большой ответ…",
+            data={"details": {"guidance": True}},
+        )
+    )
+    long_answer = SimpleNamespace(
+        result=SimpleNamespace(message="x" * 500, data={"details": {}})
+    )
+    action = SimpleNamespace(
+        result=SimpleNamespace(message="Открыл Word и ввёл текст.", data={"details": {"guidance": False}})
+    )
+    assert not should_show_activity(guidance)
+    assert not should_show_activity(long_answer)
+    assert should_show_activity(action)
