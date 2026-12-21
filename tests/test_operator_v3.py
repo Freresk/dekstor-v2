@@ -677,3 +677,51 @@ def test_skydive_step_limit_is_not_reported_as_success(monkeypatch):
     assert data["success"] is False
     assert "лимит" in data["message"].casefold()
     assert data["steps"] == ["agent:click", "agent:click"]
+
+
+def test_agent_never_executes_in_recommend_mode(monkeypatch):
+    cfg = _config("deepseek", mode="recommend")
+    cfg.operator.agent_default = True
+    called = {"agent": 0, "base": 0}
+    op = V3Operator(config_provider=lambda: cfg, deepseek=object(), ollama=None)
+
+    async def fake_agent(goal, **kwargs):
+        called["agent"] += 1
+        raise AssertionError("Agent must not run in recommend mode")
+
+    async def fake_plan(goal, **kwargs):
+        called["base"] += 1
+        return {"action": "chat", "args": {"answer": "совет"}}, "v3:deepseek", False
+
+    orig_run_agent = op.run_agent
+    monkeypatch.setattr(op, "run_agent", fake_agent)
+    monkeypatch.setattr(op, "_plan_with_provider", fake_plan)
+
+    async def scenario():
+        r = await op.run("открой Word")
+        assert r.success and called["agent"] == 0 and called["base"] == 1
+        r2 = await orig_run_agent("открой Word")
+        assert r2.success is False and r2.steps == ["agent:recommend_mode"]
+
+    asyncio.run(scenario())
+
+
+def test_skydive_draw_and_guidance_are_terminal_success(monkeypatch):
+    from types import SimpleNamespace
+
+    import dekstor_v2.operator.skydive as sk
+
+    class FakeDS:
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            return '{"action":"draw","points":[[100,100],[200,150],[300,100]],"note":"Стрелка"}' 
+
+    shot = SimpleNamespace(path="shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Word")
+    data = asyncio.run(sk.SkydiveAgent(FakeDS(), show_overlay=False).run("покажи стрелкой"))
+    assert data["success"] is True
+    assert data["steps"] == ["agent:draw"]
+    assert "Стрелка" in data["message"]

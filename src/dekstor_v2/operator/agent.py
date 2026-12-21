@@ -538,7 +538,11 @@ class V3Operator:
             agent_task = strip_agent_task(text)
             if agent_task is not None:
                 return await self.run_agent(agent_task, target=target, source=source, confirm=confirm)
-            if bool(getattr(op, "agent_default", True)) and not is_chat_only_task(text):
+            if (
+                bool(getattr(op, "agent_default", True))
+                and mode == "manage"
+                and not is_chat_only_task(text)
+            ):
                 return await self.run_agent(text, target=target, source=source, confirm=confirm)
         try:
             plan, planner, used_fallback = await self._plan_with_provider(text, target=target)
@@ -730,6 +734,18 @@ class V3Operator:
         started = time.perf_counter()
         self._goal = goal
         op = self._operator_config()
+        mode = str(getattr(op, "mode", "manage") or "manage")
+        if mode != "manage":
+            return OperatorResult(
+                success=False,
+                message=(
+                    "Режим «Только рекомендации»: Агент не выполняет действия. "
+                    "Переключите режим на «Умное управление» или спросите совета без выполнения."
+                ),
+                steps=["agent:recommend_mode"],
+                planner="v3:skydive",
+                action="agent",
+            )
         provider = str(getattr(op, "provider", "deepseek") or "deepseek").casefold()
         if provider != "deepseek":
             return OperatorResult(
