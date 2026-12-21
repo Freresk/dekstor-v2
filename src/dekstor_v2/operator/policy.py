@@ -30,6 +30,7 @@ SKILL_CLASSES: dict[str, ActionClass] = {
     "discord_toggle_mic": ActionClass.REVERSIBLE,
     "discord_toggle_deafen": ActionClass.REVERSIBLE,
     "tanks_launch_play": ActionClass.REVERSIBLE,
+    "vision_click": ActionClass.REVERSIBLE,
     "screenshot": ActionClass.READ,
     # Future/riskier skills must be listed as CONFIRM and implemented with a
     # confirmation callback; unknown actions are always FORBIDDEN.
@@ -43,6 +44,13 @@ _SYSTEM_ACTIONS = {
 }
 _FORBIDDEN_SKILLS = {"shell", "terminal", "registry", "uac", "format", "shutdown", "restart"}
 
+_RISKY_CLICK_WORDS = (
+    "удал", "формат", "выключ", "заверш", "закрой", "закрыть", "отправ", "купить",
+    "оплат", "перевед", "подтверд", "разреш", "установ", "обнов", "выход", "сброс",
+    "очист", "drop", "delete", "remove", "send", "buy", "pay", "shutdown", "format",
+    "confirm", "uninstall", "close", "exit", "logout", "factory", "reset",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class PolicyDecision:
@@ -53,7 +61,9 @@ class PolicyDecision:
     reason: str = ""
 
 
-def evaluate_operator_action(action: str, mode: str = "manage") -> PolicyDecision:
+def evaluate_operator_action(
+    action: str, mode: str = "manage", *, description: str = ""
+) -> PolicyDecision:
     """Decide whether the AI operator may execute ``action`` now."""
     name = (action or "").strip().casefold()
     if name in _SYSTEM_ACTIONS or name in _FORBIDDEN_SKILLS:
@@ -74,6 +84,21 @@ def evaluate_operator_action(action: str, mode: str = "manage") -> PolicyDecisio
             allowed=False,
             action_class=action_class,
             reason="Действие относится к системным и недоступно ИИ.",
+        )
+    low_description = (description or "").casefold()
+    if name == "vision_click" and any(word in low_description for word in _RISKY_CLICK_WORDS):
+        if mode == "recommend":
+            return PolicyDecision(
+                allowed=False,
+                action_class=ActionClass.CONFIRM,
+                recommendation_only=True,
+                reason="Режим «Только рекомендации»: ИИ не выполняет действия.",
+            )
+        return PolicyDecision(
+            allowed=True,
+            action_class=ActionClass.CONFIRM,
+            needs_confirmation=True,
+            reason="Нажимаемый элемент выглядит опасным/необратимым — нужно подтверждение.",
         )
     if mode == "recommend":
         return PolicyDecision(

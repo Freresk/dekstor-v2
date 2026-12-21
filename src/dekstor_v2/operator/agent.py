@@ -21,6 +21,7 @@ from .planner import (
 )
 from .policy import PolicyDecision, evaluate_operator_action
 from .profiles import AppProfiles, ProfileError
+from .vision import CloudVision, LocalVision, OperatorVisionError, guard_window
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +110,9 @@ class V3Operator:
         if self._profiles is None:
             self._profiles = AppProfiles(automation=self.automation, vision=self.vision)
         return self._profiles
+
+    def _get_cloud_vision(self) -> CloudVision:
+        return CloudVision(self.deepseek)
 
     def _context(self, target: str = "") -> str:
         op = self._operator_config()
@@ -227,6 +231,32 @@ class V3Operator:
                 confirm=confirm,
             )
             return True, str(found.get("message") or "Танки: запуск."), dict(found), "tanks.launch_play"
+        if action == "vision_click":
+            description = str(args.get("description") or "").strip()
+            if not description:
+                raise OperatorVisionError("Не указано, какой элемент нажать.")
+            window = str(args.get("window") or "").strip() or _active_window_title()
+            if not window:
+                raise OperatorVisionError("Не удалось определить активное окно для Vision-клика.")
+            guard_window(window)
+            provider = str(getattr(op, "provider", "deepseek") or "deepseek").casefold()
+            if provider in {"local", "hybrid"}:
+                # Local-only and explicit hybrid use local OCR/VLM only.
+                if self.vision is None:
+                    raise OperatorVisionError("Локальное зрение недоступно в этой сборке.")
+                found = await LocalVision(self.vision).click(
+                    description, window=window, confirm=confirm
+                )
+                message = str(found.get("message") or f"Нажал «{description}» (локальное зрение).")
+                return True, message, dict(found), "vision.local_click"
+            # DeepSeek-only: visual grounding is cloud DeepSeek; no local VLM call.
+            found = await self._get_cloud_vision().click(description, window=window)
+            label = str(found.get("label") or description)
+            message = (
+                f"Нашёл и нажал «{label}» в окне «{found.get('window')}» "
+                f"(координаты {found.get('x')},{found.get('y')})."
+            )
+            return True, message, dict(found), "vision.cloud_click"
         raise RuntimeError(f"Навык «{action}» не реализован в alpha.")
 
     # ------------------------------------------------------------------ run
@@ -276,7 +306,9 @@ class V3Operator:
                 result.steps.append("unsupported")
                 return result
 
-            decision: PolicyDecision = evaluate_operator_action(action, mode=mode)
+            decision: PolicyDecision = evaluate_operator_action(
+                action, mode=mode, description=str(args.get("description") or "")
+            )
             if not decision.allowed:
                 if decision.recommendation_only:
                     result.success = True
@@ -319,7 +351,7 @@ class V3Operator:
             result.message = str(exc)
             result.steps.append("planner:error")
             return result
-        except (BrowserError, ProfileError) as exc:
+        except (BrowserError, ProfileError, OperatorVisionError) as exc:
             result.success = False
             result.message = str(exc)
             result.steps.append("skill:failed")

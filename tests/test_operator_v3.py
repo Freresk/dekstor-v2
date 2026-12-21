@@ -48,6 +48,28 @@ def test_policy_classes_and_matrix():
         assert not decision.allowed, bad
     confirm = evaluate_operator_action("send_message")
     assert confirm.allowed and confirm.needs_confirmation
+    assert evaluate_operator_action("vision_click", description="иконка микрофона").allowed
+    risky = evaluate_operator_action("vision_click", description="кнопка Удалить")
+    assert risky.allowed and risky.needs_confirmation
+    assert not evaluate_operator_action(
+        "vision_click", mode="recommend", description="иконка микрофона"
+    ).allowed
+
+
+def test_vision_click_plan_and_window_guards():
+    plan = parse_plan(
+        '{"action":"vision_click","args":{"description":"иконка микрофона","window":"Discord"}}'
+    )
+    assert plan["action"] == "vision_click"
+    from dekstor_v2.operator.vision import OperatorVisionError, guard_window
+
+    guard_window("Discord")
+    try:
+        guard_window("Сбербанк Онлайн — вход")
+    except OperatorVisionError:
+        pass
+    else:
+        raise AssertionError("guard_window must block banking/password windows")
 
 
 def test_planner_fallback_reference_phrases():
