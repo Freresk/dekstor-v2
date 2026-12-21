@@ -13,8 +13,10 @@ Dekstor V2 использует следующие открытые компон
 - PyAutoGUI — BSD.
 - pynput — LGPL-3.0.
 - Pillow — HPND.
-- Piper (rhasspy/piper) — MIT; голос ru_RU-irina-medium — из rhasspy/piper-voices,
-  лицензия голоса указана в репозитории Piper Voices.
+- Piper (rhasspy/piper, piper1-gpl / piper-tts) — MIT; голоса ru_RU-dmitri-medium
+  и ru_RU-irina-medium — из rhasspy/piper-voices, лицензия голоса указана в
+  репозитории Piper Voices.
+- Silero VAD — MIT (snakers4/silero-vad).
 - feedparser — BSD-2-Clause.
 - uiautomation — Apache-2.0.
 - comtypes — MIT.
