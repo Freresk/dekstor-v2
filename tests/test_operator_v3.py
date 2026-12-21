@@ -68,10 +68,14 @@ def test_discord_mic_icon_click_has_no_confirmation():
         decision = evaluate_operator_action(bad)
         assert not decision.allowed, bad
     confirm = evaluate_operator_action("send_message")
-    assert confirm.allowed and confirm.needs_confirmation
+    assert confirm.allowed and not confirm.needs_confirmation
     assert evaluate_operator_action("vision_click", description="иконка микрофона").allowed
     risky = evaluate_operator_action("vision_click", description="кнопка Удалить")
-    assert risky.allowed and risky.needs_confirmation
+    assert not risky.allowed
+    assert not evaluate_operator_action("vision_click", description="кнопка Оплатить").allowed
+    assert not evaluate_operator_action("vision_click", description="кнопка Установить").allowed
+    send = evaluate_operator_action("vision_click", description="кнопка Отправить сообщение")
+    assert send.allowed and not send.needs_confirmation
     save = evaluate_operator_action("vision_click", description="кнопка Сохранить")
     assert save.allowed and not save.needs_confirmation
     assert evaluate_operator_action("press_key", description="ctrl+s", window="Word").allowed
@@ -106,7 +110,7 @@ def test_type_text_policy_and_plan():
     assert plan["action"] == "type_text"
     assert evaluate_operator_action("type_text", window="Документ1 - Word").allowed
     chat = evaluate_operator_action("type_text", window="Discord")
-    assert chat.allowed and chat.needs_confirmation
+    assert chat.allowed and not chat.needs_confirmation
     assert not evaluate_operator_action("type_text", mode="recommend", window="Word").allowed
 
 
@@ -114,7 +118,8 @@ def test_press_key_policy_and_plan():
     plan = parse_plan('{"action":"press_key","args":{"key":"enter","window":"Word"}}')
     assert plan["action"] == "press_key"
     assert evaluate_operator_action("press_key", description="enter", window="Word").allowed
-    assert evaluate_operator_action("press_key", description="enter", window="Discord").needs_confirmation
+    enter = evaluate_operator_action("press_key", description="enter", window="Discord")
+    assert enter.allowed and not enter.needs_confirmation
     assert evaluate_operator_action("press_key", description="alt+f4", window="Word").needs_confirmation
     assert not evaluate_operator_action("press_key", description="win+r", window="Word").allowed
 
@@ -535,7 +540,7 @@ def test_skydive_loop_click_then_done(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_skydive_chat_typing_requires_confirmation():
+def test_skydive_chat_typing_and_send_are_allowed_without_confirmation():
     import dekstor_v2.operator.skydive as sk
 
     cfg = _config("deepseek")
@@ -551,12 +556,11 @@ def test_skydive_chat_typing_requires_confirmation():
             "type", {"text": "привет"}, "Discord", confirm, None
         )
         assert ok and why == ""
-        assert asked and "переписк" in asked[0][0].casefold()
+        assert not asked
         ok2, why2 = await agent._authorize(
             "key", {"keys": "enter"}, "Discord", confirm, None
         )
-        assert ok2 and len(asked) == 2
-        assert "Отправить" in asked[1][0]
+        assert ok2 and not asked
         bad, why3 = await agent._authorize(
             "key", {"keys": "win+r"}, "Word", confirm, None
         )
@@ -811,3 +815,28 @@ def test_activity_toast_hidden_for_plain_ai_answers():
     assert not should_show_activity(guidance)
     assert not should_show_activity(long_answer)
     assert should_show_activity(action)
+
+
+def test_general_questions_go_to_fast_ai_chat_not_agent():
+    from dekstor_v2.ui.controller import is_general_ai_question
+
+    for text in (
+        "что такое квантовая физика",
+        "как дела?",
+        "расскажи про космос",
+        "почему небо синее",
+        "напиши стих про зиму",
+        "объясни, что такое фотон",
+    ):
+        assert is_general_ai_question(text), text
+    for text in (
+        "открой word создай новый документ и напиши дима",
+        "открой мир танков и нажми играть",
+        "выключи микрофон в дискорде",
+        "покажи, где кнопка Сохранить",
+        "можешь открыть Word?",
+        "Агент: расскажи про космос",
+        "!что такое квантовая физика",
+        "что такое Word?",
+    ):
+        assert not is_general_ai_question(text), text

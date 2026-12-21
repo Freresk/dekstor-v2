@@ -390,17 +390,29 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
     raw = (name or "").strip().strip('"')
     if not raw:
         raise OperatorVisionError("Не указано приложение.")
-    try:
-        existing = await asyncio.to_thread(reveal_window, raw)
-    except Exception:
-        existing = None
-    if existing is not None:
-        return {
-            "name": raw,
-            "title": existing[1],
-            "message": f"Окно «{existing[1]}» уже открыто — показал его.",
-            "already_running": True,
-        }
+    low0 = raw.casefold().replace("ё", "е")
+    aliases: list[str] = []
+    for group in (
+        ("мир танков", "lesta", "lesta game center", "most tanki", "танки"),
+        ("word", "ворд", "microsoft word"),
+        ("excel", "эксель", "microsoft excel"),
+        ("discord",),
+        ("notepad", "блокнот"),
+    ):
+        if any(part in low0 for part in group):
+            aliases.extend(part for part in group if part not in aliases)
+    for existing_name in [raw, *aliases]:
+        try:
+            existing = await asyncio.to_thread(reveal_window, existing_name)
+        except Exception:
+            existing = None
+        if existing is not None:
+            return {
+                "name": raw,
+                "title": existing[1],
+                "message": f"Окно «{existing[1]}» уже открыто — показал его.",
+                "already_running": True,
+            }
     low = raw.casefold().replace("ё", "е")
     launch_target = ""
     keywords: list[str] = []
@@ -442,8 +454,21 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
             # "Word" usually appears in its own window title; aliases help for
             # localized shortcuts.
             keywords += [w for w in ("word", "excel", "блокнот", "notepad") if w in raw.casefold()]
+            keywords += [a for a in aliases if a not in keywords]
         else:
-            raise OperatorVisionError(f"Не найден ярлык/приложение «{raw}».")
+            # "Open any app": use Windows Search (Win → type → Enter) instead
+            # of failing when there is no desktop/Start-menu shortcut.  This
+            # also covers UWP apps (Параметры, Калькулятор, Магазин…).
+            from .desktop_input import send_key_combo, send_unicode_text
+
+            log.info("open_app: no shortcut for %r — using Windows Search", raw)
+            await asyncio.to_thread(send_key_combo, "win")
+            await asyncio.sleep(0.9)
+            await asyncio.to_thread(send_unicode_text, raw)
+            await asyncio.sleep(1.2)
+            await asyncio.to_thread(send_key_combo, "enter")
+            await asyncio.sleep(2.0)
+            keywords = [raw] + [a for a in aliases if a not in {raw}]
     else:
         try:
             # Word/Excel create work files in the current directory too; the

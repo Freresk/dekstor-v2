@@ -117,6 +117,62 @@ def should_show_activity(route) -> bool:
     return True
 
 
+_AI_QUESTION_START = re.compile(
+    r"^\s*(?:что|кто|как|какой|какая|какое|какие|каков|какова|каковы|почему|зачем|"
+    r"где|когда|сколько|чем|отчего|расскажи|объясни|опиши|сравни|перечисли|"
+    r"подскажи|что\s+такое|кто\s+такой|что\s+значит|в\s+ч[её]м\s+разница|"
+    r"для\s+чего|из\s+чего|можно\s+ли|стоит\s+ли|правда\s+ли|есть\s+ли|верно\s+ли|"
+    r"напиши|сочини|придумай)\b",
+    re.IGNORECASE,
+)
+_AI_ACTION_WORDS = re.compile(
+    r"\b(?:открой|открыть|закрой|закрыть|запусти|запустить|нажми|нажать|кликни|"
+    r"создай|создать|сделай|сделать|сохрани|сохранить|включи|включить|выключи|выключить|"
+    r"поставь|поставить|установи|установить|загрузи|загрузить|покажи|показать|найди|найти|"
+    r"перейди|перейти|отправь|отправить|удали|удалить|скопируй|скопировать|вставь|вставить|"
+    r"переключи|переключить|сверни|свернуть|разверни|развернуть|выбери|выбрать|заполни|заполнить|"
+    r"исправь|исправить|добавь|добавить|закажи|заказать|купи|купить|позвони|позвонить|"
+    r"запиши|записать|прочитай|прочитать|посчитай|посчитать|выведи|вывести)\b",
+    re.IGNORECASE,
+)
+_AI_MODAL_COMMAND = re.compile(
+    r"\b(?:можешь|можете|можно|нужно|надо|давай|давайте|хочу|хотим|помоги|сделай\s+так)\b",
+    re.IGNORECASE,
+)
+_AI_SCREEN_WORDS = re.compile(
+    r"\b(?:экран|скриншот|кнопк|окн[еоа]|ярлык|курсор|мышь|интерфейс|картинк|приложени|"
+    r"документ|файл|ворд|word|excel|эксель|дискорд|discord)\w*",
+    re.IGNORECASE,
+)
+
+
+def is_general_ai_question(text: str) -> bool:
+    """True for ordinary questions that should go straight to the AI chat.
+
+    Real test: «что такое квантовая физика» went through the Skydive agent
+    (screenshot, plan, wait, click, explain) and took ~14 s instead of an
+    immediate streamed answer.  Plain questions need no computer control.
+    """
+    raw = (text or "").strip()
+    low = raw.casefold()
+    if not low:
+        return False
+    if low.startswith("!") or re.match(
+        r"^\s*(?:агент|скайдайв|skydive|agent|навыки|базовый|база|skills)\b", low
+    ):
+        return False
+    # Explicit computer actions / screen guidance stay with V3.
+    if _AI_ACTION_WORDS.search(low):
+        return False
+    if _AI_SCREEN_WORDS.search(low):
+        return False
+    if _AI_MODAL_COMMAND.search(low):
+        return False
+    if _AI_QUESTION_START.match(low):
+        return True
+    return low.endswith("?")
+
+
 class AppController(QObject):
     confirm_requested = Signal(str, str, object)
     hotkey_fired = Signal(str, object)
@@ -347,6 +403,12 @@ class AppController(QObject):
                 cleaned, _ = strip_wake_word(text, self.config.voice.wake_words)
             except Exception:
                 cleaned = text
+            if is_general_ai_question(cleaned):
+                # Ordinary questions → regular streaming AI chat, no operator
+                # screenshots/planner/steps.  Was ~14 s via Skydive; now immediate.
+                log.info("General AI question → direct chat (fast path): %r", cleaned)
+                await self._ask_ai(cleaned or text)
+                return
             if operator_hint(cleaned) and self._should_use_v3_operator(text):
                 if await self._maybe_run_v3_operator(text, "text", target):
                     return

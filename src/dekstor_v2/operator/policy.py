@@ -37,7 +37,10 @@ SKILL_CLASSES: dict[str, ActionClass] = {
     "screenshot": ActionClass.READ,
     # Future/riskier skills must be listed as CONFIRM and implemented with a
     # confirmation callback; unknown actions are always FORBIDDEN.
-    "send_message": ActionClass.CONFIRM,
+    # User decision (2026-12-22): sending messages is part of the requested
+    # scenarios and works without confirmation; truly irreversible actions
+    # (payments, deletion, uninstall, shutdown…) are hard-forbidden below.
+    "send_message": ActionClass.REVERSIBLE,
     "close_app": ActionClass.CONFIRM,
 }
 
@@ -47,13 +50,12 @@ _SYSTEM_ACTIONS = {
 }
 _FORBIDDEN_SKILLS = {"shell", "terminal", "registry", "uac", "format", "shutdown", "restart"}
 
-_RISKY_CLICK_WORDS = (
-    "удал", "формат", "выключ", "заверш", "отправ", "купить",
-    "оплат", "перевед", "подтверд", "разреш", "установ", "обнов", "сброс",
-    "очист", "drop", "delete", "remove", "send", "buy", "pay",
-    "shutdown", "format", "confirm", "uninstall", "logout",
-    "factory", "reset",
+_FORBIDDEN_CLICK_WORDS = (
+    "удал", "формат", "оплат", "куп", "перевед", "установ", "обнов", "сброс",
+    "очист", "drop", "delete", "remove", "buy", "pay", "shutdown", "format",
+    "uninstall", "logout", "factory", "reset", "банк", "bank", "пароль", "password",
 )
+_RISKY_CLICK_WORDS = ("подтверд", "разреш", "заверш", "выключ")
 
 _CHAT_WINDOW_WORDS = (
     "discord", "telegram", "whatsapp", "vk", "вконтакте", "messenger", "мессенджер",
@@ -115,9 +117,7 @@ def evaluate_operator_action(
                 action_class=ActionClass.FORBIDDEN,
                 reason="Эта комбинация клавиш относится к системным/защищённым и запрещена ИИ.",
             )
-        key_needs_confirm = key in _DANGEROUS_KEYS or (
-            key in {"enter", "return"} and any(word in (window or "").casefold() for word in _CHAT_WINDOW_WORDS)
-        )
+        key_needs_confirm = key in _DANGEROUS_KEYS
         if key_needs_confirm:
             if mode == "recommend":
                 return PolicyDecision(
@@ -132,21 +132,7 @@ def evaluate_operator_action(
                 needs_confirmation=True,
                 reason="Нажатие этой клавиши/комбинации требует подтверждения.",
             )
-    if name == "type_text" and any(word in (window or "").casefold() for word in _CHAT_WINDOW_WORDS):
-        if mode == "recommend":
-            return PolicyDecision(
-                allowed=False,
-                action_class=ActionClass.CONFIRM,
-                recommendation_only=True,
-                reason="Режим «Только рекомендации»: ИИ не выполняет действия.",
-            )
-        return PolicyDecision(
-            allowed=True,
-            action_class=ActionClass.CONFIRM,
-            needs_confirmation=True,
-            reason="Ввод текста в окно переписки/почты требует подтверждения.",
-        )
-    if name == "vision_click" and any(word in low_description for word in _RISKY_CLICK_WORDS):
+    if name == "vision_click":
         # Discord mic/headphone toggle is a reversible, explicitly requested
         # action (and the profile/tool path is confirm-free).  Clicking the
         # mute/deafen icon was being treated as "выключить" → dangerous and
@@ -161,19 +147,26 @@ def evaluate_operator_action(
                 action_class=ActionClass.REVERSIBLE,
                 reason="Обратимое переключение микрофона/наушников — без подтверждения.",
             )
-        if mode == "recommend":
+        if any(word in low_description for word in _FORBIDDEN_CLICK_WORDS):
             return PolicyDecision(
                 allowed=False,
-                action_class=ActionClass.CONFIRM,
-                recommendation_only=True,
-                reason="Режим «Только рекомендации»: ИИ не выполняет действия.",
+                action_class=ActionClass.FORBIDDEN,
+                reason="Необратимое действие (удаление/оплата/установка/сброс…) запрещено ИИ.",
             )
-        return PolicyDecision(
-            allowed=True,
-            action_class=ActionClass.CONFIRM,
-            needs_confirmation=True,
-            reason="Нажимаемый элемент выглядит опасным/необратимым — нужно подтверждение.",
-        )
+        if any(word in low_description for word in _RISKY_CLICK_WORDS):
+            if mode == "recommend":
+                return PolicyDecision(
+                    allowed=False,
+                    action_class=ActionClass.CONFIRM,
+                    recommendation_only=True,
+                    reason="Режим «Только рекомендации»: ИИ не выполняет действия.",
+                )
+            return PolicyDecision(
+                allowed=True,
+                action_class=ActionClass.CONFIRM,
+                needs_confirmation=True,
+                reason="Нажимаемый элемент выглядит опасным/необратимым — нужно подтверждение.",
+            )
     if mode == "recommend":
         return PolicyDecision(
             allowed=False,
