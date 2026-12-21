@@ -73,8 +73,23 @@ def _focus_window(hwnd: int) -> None:
                 win32gui.SetForegroundWindow(hwnd)
             except Exception:
                 pass
+        if win32gui.GetForegroundWindow() != hwnd:
+            try:
+                win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE)
+                time.sleep(0.12)
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                win32gui.BringWindowToTop(hwnd)
+                win32gui.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
         win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
         time.sleep(0.35)
+        if win32gui.GetForegroundWindow() != hwnd:
+            title = str(win32gui.GetWindowText(hwnd) or hwnd)
+            raise ProfileError(
+                f"Windows не разрешил переключить фокус на окно «{title}» — "
+                "активируйте его вручную и повторите."
+            )
     except Exception as exc:
         raise ProfileError(f"Не удалось активировать окно: {exc}") from exc
 

@@ -64,7 +64,7 @@ def _parse_json_object(raw: str) -> dict[str, Any]:
     raise OperatorVisionError("Vision-модель вернула не JSON.")
 
 
-def _focus_window(hwnd: int) -> None:
+def _focus_window(hwnd: int, *, strict: bool = False) -> None:
     try:
         import win32con
         import win32gui
@@ -79,8 +79,28 @@ def _focus_window(hwnd: int) -> None:
                 win32gui.SetForegroundWindow(hwnd)
             except Exception:
                 pass
+        if win32gui.GetForegroundWindow() != hwnd:
+            # Hide/restore once: restoring a window usually grants the caller
+            # the foreground privilege that SetForegroundWindow needs.
+            try:
+                win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE)
+                time.sleep(0.12)
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                win32gui.BringWindowToTop(hwnd)
+                win32gui.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
         time.sleep(0.35)
+        if strict and win32gui.GetForegroundWindow() != hwnd:
+            title = str(win32gui.GetWindowText(hwnd) or hwnd)
+            raise OperatorVisionError(
+                f"Windows не разрешил переключить фокус на окно «{title}» — "
+                "активируйте его вручную и повторите."
+            )
     except Exception as exc:
+        if isinstance(exc, OperatorVisionError):
+            raise
         raise OperatorVisionError(f"Не удалось активировать окно: {exc}") from exc
 
 
@@ -117,7 +137,7 @@ async def type_text_in_window(text: str, window: str = "") -> dict[str, Any]:
         hwnd, title = found
         if "dekstor" in title.casefold():
             raise OperatorVisionError("Ввод текста в собственное окно Dekstor запрещён.")
-        _focus_window(hwnd)
+        _focus_window(hwnd, strict=True)
         await asyncio.sleep(0.35)
     else:
         try:
@@ -169,7 +189,7 @@ async def press_key_in_window(key: str, window: str = "") -> dict[str, Any]:
         hwnd, title = found
         if "dekstor" in title.casefold():
             raise OperatorVisionError("Нажатие клавиш в собственном окне Dekstor запрещено.")
-        _focus_window(hwnd)
+        _focus_window(hwnd, strict=True)
         await asyncio.sleep(0.3)
     else:
         try:
@@ -402,7 +422,7 @@ class CloudVision:
         y = int(located["y"])
         hwnd = int(located.get("hwnd") or 0)
         if hwnd:
-            _focus_window(hwnd)
+            _focus_window(hwnd, strict=True)
             await asyncio.sleep(0.25)
         _click_point(int(located["left"]), int(located["top"]), x, y, double=double)
         await asyncio.sleep(0.5)
