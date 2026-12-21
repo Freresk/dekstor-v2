@@ -26,6 +26,7 @@ from .vision import (
     LocalVision,
     OperatorVisionError,
     close_app_window,
+    find_window,
     guard_window,
     open_app_by_name,
     press_key_in_window,
@@ -90,6 +91,7 @@ class V3Operator:
         browser: BrowserController | None = None,
     ) -> None:
         self._config = config_provider
+        self._goal = ""
         self.deepseek = deepseek
         self.ollama = ollama
         self.vision = vision
@@ -275,12 +277,29 @@ class V3Operator:
             window = str(args.get("window") or "").strip() or _active_window_title()
             if not window:
                 raise OperatorVisionError("Не удалось определить окно для ввода текста.")
-            found = await type_text_in_window(text, window=window)
+            provider = str(getattr(self._operator_config(), "provider", "deepseek") or "deepseek").casefold()
+
+            async def _vision_clicker(description: str, target_window: str) -> dict[str, Any]:
+                guard_window(target_window)
+                if provider in {"local", "hybrid"}:
+                    if self.vision is None:
+                        raise OperatorVisionError("Локальное зрение недоступно в этой сборке.")
+                    return await LocalVision(self.vision).click(
+                        description, window=target_window, confirm=None
+                    )
+                return await self._get_cloud_vision().click(description, window=target_window)
+
+            found = await type_text_in_window(text, window=window, vision_clicker=_vision_clicker)
             verification = str(found.get("verification") or "")
             if verification.endswith("_com_verified"):
                 message = (
                     f"Ввёл текст ({len(text)} симв.) в окно «{found.get('window') or window}» "
                     "и проверил его в документе/ячейке. Enter не нажимал."
+                )
+            elif verification in {"word_ribbon_paste", "excel_ribbon_paste"}:
+                message = (
+                    f"Вставил текст ({len(text)} симв.) в окно «{found.get('window') or window}» "
+                    "кнопкой «Вставить» (мышь). Проверьте результат. Enter не нажимал."
                 )
             elif verification == "clipboard_paste":
                 message = (
@@ -309,6 +328,18 @@ class V3Operator:
             if not name:
                 raise OperatorVisionError("Не указано приложение.")
             found = await open_app_by_name(name)
+            low_name = name.casefold().replace("ё", "е")
+            app_kind = ""
+            if "word" in low_name or "ворд" in low_name:
+                app_kind = "word"
+            elif "excel" in low_name or "эксель" in low_name or "exel" in low_name:
+                app_kind = "excel"
+            # Real alpha.10 user test: Word opened on the start screen, Ctrl+N
+            # did nothing, and the following text went nowhere.  When the task
+            # asks to create/write, open the blank document via the start-screen
+            # tile (the same mouse path that worked in alpha.7).
+            if app_kind and self._wants_new_document():
+                found = await self._ensure_office_document(app_kind, found)
             message = f"Открыл «{name}» — окно «{found.get('window')}»."
             return True, message, dict(found), "app.open"
         if action == "close_app":
@@ -326,6 +357,71 @@ class V3Operator:
             return True, message, dict(found), "app.close"
         raise RuntimeError(f"Навык «{action}» не реализован в alpha.")
 
+    def _wants_new_document(self) -> bool:
+        low = (getattr(self, "_goal", "") or "").casefold().replace("ё", "е")
+        return any(
+            key in low
+            for key in (
+                "новый документ",
+                "новой документ",
+                "новую документ",
+                "новый файл",
+                "новую книгу",
+                "новой книги",
+                "пустую книгу",
+                "созда",
+                "напиши",
+                "написать",
+                "введи",
+                "ввести",
+                "текст",
+            )
+        )
+
+    @staticmethod
+    def _is_office_start(app_kind: str, title: str) -> bool:
+        low = (title or "").casefold().strip()
+        if app_kind == "word":
+            return low in {"word", "microsoft word", "microsoft word (classic)"} or "добрый вечер" in low
+        return low in {"excel", "microsoft excel"} or "открытие" in low
+
+    async def _ensure_office_document(self, app_kind: str, found: dict[str, Any]) -> dict[str, Any]:
+        name = "Word" if app_kind == "word" else "Excel"
+        title = str(found.get("window") or "")
+        if not self._is_office_start(app_kind, title):
+            return found
+        desc = (
+            "плитка «Новый документ» на стартовом экране Word"
+            if app_kind == "word"
+            else "плитка «Пустая книга» (Blank workbook) на стартовом экране Excel"
+        )
+        provider = str(getattr(self._operator_config(), "provider", "deepseek") or "deepseek").casefold()
+        log.info("V3 open_app: %s on start screen; opening blank document via vision", name)
+        try:
+            if provider in {"local", "hybrid"}:
+                if self.vision is None:
+                    raise OperatorVisionError("Локальное зрение недоступно в этой сборке.")
+                await LocalVision(self.vision).click(desc, window=name, confirm=None)
+            else:
+                await self._get_cloud_vision().click(desc, window=name, double=True)
+        except Exception as exc:
+            log.warning("V3 open_app: start-screen tile click failed for %s: %s", name, exc)
+        await asyncio.sleep(2.0)
+        again = find_window(name)
+        if again is not None and not self._is_office_start(app_kind, again[1]):
+            return {"window": again[1], "hwnd": again[0]}
+        # Fallback: the "Новый документ" tile is usually selected; Enter opens it.
+        try:
+            await press_key_in_window("enter", window=name)
+            await asyncio.sleep(1.5)
+            again = find_window(name)
+            if again is not None and not self._is_office_start(app_kind, again[1]):
+                return {"window": again[1], "hwnd": again[0]}
+        except Exception as exc:
+            log.warning("V3 open_app: Enter fallback failed for %s: %s", name, exc)
+        log.warning("V3 open_app: новый документ %s не открылся (окно осталось «%s»)", name, title)
+        return found
+
     # ------------------------------------------------------------------ run
     async def run(
         self,
@@ -337,6 +433,7 @@ class V3Operator:
     ) -> OperatorResult:
         started = time.perf_counter()
         text = (goal or "").strip()
+        self._goal = text
         op = self._operator_config()
         mode = str(getattr(op, "mode", "manage") or "manage")
         result = OperatorResult(success=False, message="")

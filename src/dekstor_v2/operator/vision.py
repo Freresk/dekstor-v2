@@ -152,7 +152,12 @@ def _click_point(left: int, top: int, x: int, y: int, *, double: bool = False) -
         raise OperatorVisionError(f"Не удалось кликнуть: {exc}") from exc
 
 
-async def type_text_in_window(text: str, window: str = "") -> dict[str, Any]:
+async def type_text_in_window(
+    text: str,
+    window: str = "",
+    *,
+    vision_clicker: Any | None = None,
+) -> dict[str, Any]:
     """Focus the target window and paste Unicode text into its focused field.
 
     Uses the clipboard as a transport only; the previous text clipboard is
@@ -174,6 +179,12 @@ async def type_text_in_window(text: str, window: str = "") -> dict[str, Any]:
         hwnd, title = found
         if "dekstor" in title.casefold():
             raise OperatorVisionError("Ввод текста в собственное окно Dekstor запрещён.")
+        start_low = (title or "").casefold().strip()
+        if start_low in {"word", "microsoft word", "microsoft word (classic)", "excel", "microsoft excel"} or "открытие" in start_low:
+            raise OperatorVisionError(
+                "В Word/Excel не открыт документ — сначала создайте новый документ "
+                "(плитка «Новый документ» / «Пустая книга»)."
+            )
         _focus_window(hwnd, strict=True)
         await asyncio.sleep(0.35)
     else:
@@ -188,6 +199,12 @@ async def type_text_in_window(text: str, window: str = "") -> dict[str, Any]:
             guard_window(title)
         if "dekstor" in title.casefold():
             raise OperatorVisionError("Ввод текста в собственное окно Dekstor запрещён.")
+        start_low = (title or "").casefold().strip()
+        if start_low in {"word", "microsoft word", "microsoft word (classic)", "excel", "microsoft excel"} or "открытие" in start_low:
+            raise OperatorVisionError(
+                "В Word/Excel не открыт документ — сначала создайте новый документ "
+                "(плитка «Новый документ» / «Пустая книга»)."
+            )
     old_clipboard = ""
     # Word/Excel: direct COM insertion into the *active* Office instance is
     # more reliable than clipboard paste.  Real user video showed Word opened
@@ -208,7 +225,39 @@ async def type_text_in_window(text: str, window: str = "") -> dict[str, Any]:
         pass
     try:
         pyperclip.copy(text)
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.25)
+        # Keyboard injection (Ctrl+V) did not insert text in Word in the real
+        # alpha.10 user video.  Mouse clicks do work, so for Word/Excel prefer
+        # clicking the ribbon "Вставить" button while the clipboard holds the
+        # text.  Fall back to Ctrl+V if mouse paste is unavailable/fails.
+        if vision_clicker is not None and ("word" in low_title or "excel" in low_title):
+            if "word" in low_title:
+                desc = (
+                    "кнопка «Вставить» на ленте Word (вкладка Главная, слева вверху, "
+                    "большая иконка буфера обмена)"
+                )
+                label = "word_ribbon_paste"
+            else:
+                desc = (
+                    "кнопка «Вставить» на ленте Excel (вкладка Главная, слева вверху, "
+                    "иконка буфера обмена)"
+                )
+                label = "excel_ribbon_paste"
+            try:
+                await vision_clicker(desc, title)
+                await asyncio.sleep(1.8)
+                return {
+                    "window": title,
+                    "hwnd": hwnd,
+                    "length": len(text),
+                    "verification": label,
+                }
+            except Exception as exc:
+                log.warning(
+                    "Office ribbon paste via mouse failed for %r; falling back to Ctrl+V: %s",
+                    title,
+                    exc,
+                )
         pyautogui.hotkey("ctrl", "v", interval=0.08)
         # Hold the clipboard long enough for slow Office paste handlers; the
         # old 0.6 s restore could replace text before Word consumed it.

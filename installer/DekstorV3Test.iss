@@ -1,6 +1,6 @@
 ; Inno Setup 6 installer for Dekstor V3 Test (per-user, no admin required)
 #define MyAppName "Dekstor V3 Test"
-#define MyAppVersion "3.0.0-alpha.10"
+#define MyAppVersion "3.0.0-alpha.11"
 #define MyAppPublisher "Dekstor"
 #define MyAppExeName "DekstorV3Test.exe"
 #define MyAppId "{{6C7A6E58-814E-4B23-9D4D-410EC87A9959}"
@@ -27,7 +27,7 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 AppMutex=DekstorV3Test.SingleInstance
-VersionInfoVersion=3.0.0.10
+VersionInfoVersion=3.0.0.11
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Установщик Dekstor V3 Test
 VersionInfoProductName={#MyAppName}
@@ -60,11 +60,11 @@ Source: "uninstall-v3.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "install-registry-v3.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Dekstor V3 Test"; Filename: "{app}\launch-v3.cmd"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{group}\Dekstor V3 Test"; Filename: "{sys}\cmd.exe"; Parameters: "/c ""{app}\launch-v3.cmd"""; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{group}\Руководство V3 Test"; Filename: "{app}\V3_TEST_GUIDE.md"
 Name: "{group}\План V3"; Filename: "{app}\V3_TEST_VERSION_PLAN.md"
 Name: "{group}\Удалить Dekstor V3 Test"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall-v3.ps1"""; IconFilename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\Dekstor V3 Test"; Filename: "{app}\launch-v3.cmd"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\Dekstor V3 Test"; Filename: "{sys}\cmd.exe"; Parameters: "/c ""{app}\launch-v3.cmd"""; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DekstorV3Test"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart

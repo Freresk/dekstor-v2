@@ -1,6 +1,6 @@
 # Dekstor V3 Test — руководство тестовой версии
 
-Версия: **3.0.0-alpha.10**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
+Версия: **3.0.0-alpha.11**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
 
 ## Что уже есть в этой alpha
 
@@ -36,7 +36,7 @@
 
 - Ярлык **Dekstor V3 Test** на рабочем столе (после установки).
 - **Трей и сворачивание (Windows 11):** в текущем V3-конфиге `close_to_tray=false`, `minimize_to_tray=false`: **закрытие окна завершает V3** (запустите ярлык снова), **сворачивание оставляет V3 в панели задач** (там же можно вернуть окно). Иконка трея создаётся (в логе `System tray available=True`, `Tray icon shown`), но Windows 11 может прятать её в переполнении `^`; закрепить: Параметры → Персонализация → Панель задач → Другие системные значки → «Dekstor V3 Test» → Вкл. Горячая клавиша Ctrl+Alt+Shift+Space регистрируется, но у пользователя не сработала — не полагайтесь на неё как на единственный способ вернуть окно. VK-remote работает, пока окно свёрнуто в панель задач.
-- Ярлык запускает `launch-v3.cmd`: он задаёт `TEMP/TMP = <папка установки>\data\temp` и запускает `DekstorV3Test.exe`. Это обходит ошибку PyInstaller «Could not create temporary directory!» и не зависит от системной папки Temp. Если ярлык когда-то указывал напрямую на exe и появлялась эта ошибка — пересоздайте ярлык/переустановите alpha.8+ или запустите `launch-v3.cmd` из папки установки.
+- Ярлык запускает `cmd.exe /c launch-v3.cmd`: launcher задаёт `TEMP/TMP = <папка установки>\data\temp` и запускает `DekstorV3Test.exe`. Это обходит ошибку PyInstaller «Could not create temporary directory!». В alpha.11 ярлык указывает на подписанный `cmd.exe`, поэтому предупреждение «Открыть файл — предупреждение системы безопасности» (оно появлялось при запуске `.cmd` напрямую) не должно показываться.
 - V3 Test **portable** в этой alpha: рядом с `DekstorV3Test.exe` лежит `portable.flag`, поэтому все данные лежат в `<папка установки>\data`:
   - у текущей тестовой установки — `C:\Users\PC\Documents\deepseek-harness\default-workspace\.v3install\data\`;
   - там `config.json`, `logs\dekstor.log`, `cache\browser-profile`, `screenshots`, `dekstor.db`;
@@ -96,6 +96,7 @@
 - **alpha.8**: исправлены `ExecutionResult` (ключ `message`), маршрутизация click/type в V3, добавлен `close_app` с подтверждением; «Сохранить» требует подтверждения; launcher с TEMP.
 - **alpha.9** (собрана; установка после закрытия alpha.7): Word/Excel `type_text` через COM (надёжная вставка) с fallback на clipboard; clipboard удерживается 2 с; фокус — strict + AttachThreadInput + minimize/restore. Автотесты: **112 passed**.
 - **alpha.10**: после COM-вставки Word/Excel текст читается обратно и сверяется (защита от ложного «Ввёл текст»); при clipboard-fallback сообщение честно говорит «автопроверка недоступна — проверьте текст»; в лог добавлена строка `System tray available=... / Tray icon shown`. Установка — после закрытия работающего экземпляра.
+- **alpha.11**: если задача просит создать/написать, `open_app Word/Excel` сам открывает пустой документ/книгу кликом по плитке «Новый документ»/«Пустая книга» через зрение (Ctrl+N на стартовом экране Word не работал — подтверждено тестом alpha.10); при неудаче — Enter; `type_text` запрещён на стартовом экране Word/Excel (честная ошибка вместо ложного ввода); для Word/Excel в `type_text` вместо Ctrl+V сначала пробуется **клик мышью по кнопке «Вставить» на ленте** (видео alpha.10 показало, что Ctrl+N и Ctrl+V не доставляются, а мышь работает), fallback — буфер; исправлен пропущенный return в local/hybrid `vision_click` (не вызывает облако); ярлык через `cmd.exe` без предупреждения безопасности.
 - Автотесты: **112 passed** (полный прогон после исправлений alpha.8).
 - Вживую:
   - DeepSeek-планировщик корректно определяет действия: `web_search_open_first`, `browser_search`, `browser_open_result`, `discord_toggle_mic off`, `youtube_first_video`, `tanks_launch_play`, `chat`, `unsupported` для выключения ПК.
@@ -132,6 +133,6 @@
 ## Файлы
 
 - План: `V3_TEST_VERSION_PLAN.md`.
-- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.10.exe`.
+- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.11.exe`.
 - Лог: `<папка установки>\data\logs\dekstor.log` (текущая тестовая установка — `.v3install\data\logs\dekstor.log`).
 - Конфиг: `<папка установки>\data\config.json`.

@@ -372,3 +372,43 @@ def test_maybe_run_v3_operator_handles_details_with_message_key():
         assert traces and traces[0].success
 
     asyncio.run(scenario())
+
+
+def test_office_start_screen_detection_and_new_document_intent():
+    cfg = _config("deepseek")
+    op = V3Operator(config_provider=lambda: cfg, deepseek=object(), ollama=None)
+    op._goal = "открой Word, создай новый документ и напиши «Dekstor V3 тест»"
+    assert op._wants_new_document()
+    assert op._is_office_start("word", "Microsoft Word")
+    assert op._is_office_start("word", "Word")
+    assert not op._is_office_start("word", "Документ1 - Word")
+    assert op._is_office_start("excel", "Открытие - Microsoft Excel")
+    op._goal = "открой Word"
+    assert not op._wants_new_document()
+
+
+def test_local_vision_click_never_calls_cloud(monkeypatch):
+    cfg = _config("local")
+    called = {"cloud": 0}
+
+    class FakeVision:
+        async def click(self, description, window="", confirm=None):
+            return "Нажал локально."
+
+    class BoomCloud:
+        def __init__(self, *a, **k):
+            called["cloud"] += 1
+            raise AssertionError("DeepSeek cloud vision must not be called in local mode")
+
+    monkeypatch.setattr("dekstor_v2.operator.agent.CloudVision", BoomCloud)
+    op = V3Operator(config_provider=lambda: cfg, deepseek=object(), ollama=object(), vision=FakeVision())
+
+    async def scenario():
+        ok, message, details, label = await op._execute(
+            "vision_click", {"description": "кнопка ОК", "window": "Word"}
+        )
+        assert ok and called["cloud"] == 0
+        assert label == "vision.local_click"
+        assert details["verification"] == "local_vision_click"
+
+    asyncio.run(scenario())
