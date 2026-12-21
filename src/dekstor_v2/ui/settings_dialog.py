@@ -1226,6 +1226,16 @@ class SettingsDialog(QDialog):
         self.operator_engine_combo.addItem("Google", "google")
         self.operator_engine_combo.addItem("Яндекс", "yandex")
         form.addRow("Поиск в управляемом браузере:", self.operator_engine_combo)
+        self.agent_default_check = QCheckBox(
+            "Режим «Агент» (Skydive) по умолчанию — для всех действий, без префикса"
+        )
+        self.agent_default_check.setToolTip(
+            "Если включено, команды действий идут в постоянный цикл «Агент»: видит весь экран, "
+            "сам кликает/печатает, показывает курсор и панель Пауза/Стоп. "
+            "Снимите галочку, чтобы вернуть базовый режим быстрых навыков "
+            "(одна команда → один навык). Префиксы «Агент:» и «Навыки:» работают всегда."
+        )
+        form.addRow("", self.agent_default_check)
         self.agent_speed_combo = QComboBox()
         self.agent_speed_combo.addItem("Вдумчиво — медленнее, паузы заметнее", "deliberate")
         self.agent_speed_combo.addItem("Сбалансированно", "balanced")
@@ -2314,6 +2324,7 @@ class SettingsDialog(QDialog):
             self.agent_instructions_edit.setPlainText(
                 str(getattr(operator, "agent_custom_instructions", "") or "")
             )
+            self.agent_default_check.setChecked(bool(getattr(operator, "agent_default", True)))
 
         remote = config.remote
         self.remote_enabled_check.setChecked(remote.enabled)
@@ -2442,6 +2453,7 @@ class SettingsDialog(QDialog):
                 "provider": self.operator_provider_combo.currentData() or "deepseek",
                 "mode": self.operator_mode_combo.currentData() or "manage",
                 "web_engine": self.operator_engine_combo.currentData() or "google",
+                "agent_default": self.agent_default_check.isChecked(),
                 "agent_action_speed": self.agent_speed_combo.currentData() or "balanced",
                 "agent_custom_instructions": self.agent_instructions_edit.toPlainText().strip(),
             },

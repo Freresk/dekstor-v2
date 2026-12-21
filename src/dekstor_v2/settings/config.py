@@ -211,6 +211,7 @@ class OperatorConfig(_Section):
     max_steps: int = Field(default=6, ge=1, le=16)
     max_seconds: float = Field(default=90.0, ge=10.0, le=300.0)
     # Skydive-style "Агент" mode: action pace, custom instructions and limits.
+    agent_default: bool = True
     agent_action_speed: Literal["deliberate", "balanced", "fast"] = "balanced"
     agent_custom_instructions: str = ""
     agent_max_steps: int = Field(default=12, ge=1, le=20)

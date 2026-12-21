@@ -38,6 +38,7 @@ from .vision import OperatorVisionError, _parse_json_object
 log = logging.getLogger(__name__)
 
 _AGENT_RE = re.compile(r"^\s*!?\s*(?:агент|скайдайв|skydive|agent)\b[\s:,.!\-]*(.*)$", re.IGNORECASE | re.DOTALL)
+_BASE_RE = re.compile(r"^\s*!?\s*(?:навыки|базовый|база|skills)\b[\s:,.!\-]*(.*)$", re.IGNORECASE | re.DOTALL)
 
 _CHAT_WORDS = (
     "discord", "telegram", "whatsapp", "vk", "вконтакте", "messenger", "мессенджер",
@@ -51,6 +52,41 @@ def strip_agent_task(text: str) -> str | None:
     if not m:
         return None
     return (m.group(1) or "").strip()
+
+
+def strip_base_task(text: str) -> str | None:
+    """Return the task after 'навыки/базовый/skills' (legacy skill mode)."""
+    m = _BASE_RE.match(text or "")
+    if not m:
+        return None
+    return (m.group(1) or "").strip()
+
+
+_ACTION_WORDS = (
+    "открой", "открыть", "запусти", "запустить", "нажми", "нажать", "напиши", "написать",
+    "введи", "ввести", "создай", "создать", "включи", "включить", "выключи", "выключить",
+    "найди", "найти", "поиск", "покажи", "показать", "перейди", "закрой", "закрыть",
+    "сохрани", "сохранить", "сделай", "сделать", "поставь", "поставить", "установи",
+    "установить", "удали", "удалить", "проверь", "проверить", "выбери", "выбрать",
+    "заполни", "заполнить", "переименуй", "переименовать", "перемести", "переместить",
+    "скопируй", "скопировать", "вставь", "вставить", "прочитай", "прочитать",
+    "прокрути", "прокрутить", "переключи", "переключить", "расскажи", "объясни",
+    "подскажи", "перетащи", "перетащить", "отправь", "отправить", "запиши", "записать",
+)
+
+
+def is_chat_only_task(task: str) -> bool:
+    """True for greetings/short general questions that should stay in base chat."""
+    low = (task or "").casefold().replace("ё", "е").strip()
+    if not low:
+        return True
+    if any(word in low for word in _ACTION_WORDS):
+        return False
+    if low in {"привет", "здравствуй", "спасибо", "пока", "как дела", "ты тут", "кто ты", "что ты умеешь"}:
+        return True
+    if low.endswith("?") or low.startswith(("кто ты", "что ты", "как дела")):
+        return True
+    return len(low.split()) <= 3
 
 
 def is_guidance_task(task: str) -> bool:
@@ -75,6 +111,7 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 - Не выдумывай координаты: смотри на скриншот, находи кнопку/поле/иконку и указывай её центр в пикселях изображения (0..width-1, 0..height-1).
 - Перед вводом текста сначала кликни в нужное поле; после ввода не нажимай Enter, если это не требуется.
 - Для отправки сообщений/удаления/оплаты/опасных действий система сама спросит подтверждение; описывай действие в description.
+- У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот; при просьбе написать сам создаст документ), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, type_text, press_key, vision_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
 - Если приложение ещё открывается — верни wait 1–2 секунды и посмотри снова.
 - Если задача выполнена — верни done с кратким итогом. Если застрял — fail с причиной.
 - Не более одного действия за шаг. Не работай с банками/паролями/UAC.
@@ -90,6 +127,7 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 {{"action":"point","x":123,"y":456,"note":"Вот этот переключатель"}}
 {{"action":"explain","text":"..."}}
 {{"action":"ask","question":"..."}}
+{{"action":"tool","name":"open_app|browser_search|web_search_open_first|browser_open_result|browser_open_url|youtube_first_video|youtube_next_video|discord_toggle_mic|discord_toggle_deafen|close_app|type_text|press_key|vision_click","args":{{...}},"description":"что делаешь"}}
 {{"action":"done","summary":"..."}}
 {{"action":"fail","reason":"..."}}
 
@@ -110,6 +148,7 @@ class SkydiveAgent:
         show_overlay: bool = True,
         action_speed: str = "balanced",
         custom_instructions: str = "",
+        tool_executor: Any | None = None,
     ):
         self.deepseek = deepseek
         self.max_steps = max(1, min(int(max_steps), 20))
@@ -117,6 +156,7 @@ class SkydiveAgent:
         self.show_overlay = show_overlay
         self.action_speed = action_speed if action_speed in {"deliberate", "balanced", "fast"} else "balanced"
         self.custom_instructions = (custom_instructions or "").strip()
+        self.tool_executor = tool_executor
 
     def _pace(self, seconds: float) -> float:
         factor = {"deliberate": 1.7, "balanced": 1.0, "fast": 0.5}.get(self.action_speed, 1.0)
@@ -270,6 +310,35 @@ class SkydiveAgent:
                     history.append(f"{step}. {summary} → {last_message[:160]}")
                     break
 
+                if act == "tool":
+                    tool_name = str(action.get("name") or "").strip().casefold()
+                    tool_args = action.get("args") if isinstance(action.get("args"), dict) else {}
+                    if not tool_name or self.tool_executor is None:
+                        history.append(f"{step}. инструмент {tool_name or '?'} недоступен")
+                        continue
+                    ok, why = await self._authorize_tool(tool_name, tool_args, active, confirm, overlay)
+                    if not ok:
+                        history.append(f"{step}. tool {tool_name} → запрещено/отменено: {why}")
+                        last_message = why
+                        if why.startswith("Пользователь отменил"):
+                            break
+                        continue
+                    if await self._paused_or_stopped(overlay):
+                        last_message = "Задача остановлена пользователем."
+                        break
+                    if overlay is not None:
+                        overlay.set_status(f"Инструмент: {tool_name}…")
+                    try:
+                        ok_tool, tool_message = await self.tool_executor(tool_name, tool_args)
+                    except Exception as exc:
+                        ok_tool, tool_message = False, f"ошибка инструмента: {exc}"
+                        log.warning("Skydive tool %s failed: %s", tool_name, exc)
+                    history.append(f"{step}. tool {tool_name} → {str(tool_message)[:220]}")
+                    success = bool(ok_tool)
+                    last_message = str(tool_message)
+                    await asyncio.sleep(self._pace(0.35))
+                    continue
+
                 ok, why = await self._authorize(act, action, active, confirm, overlay)
                 if not ok:
                     history.append(f"{step}. {summary} → запрещено/отменено: {why}")
@@ -318,6 +387,11 @@ class SkydiveAgent:
         if not self.show_overlay:
             return None
         try:
+            from PySide6.QtWidgets import QApplication
+
+            if QApplication.instance() is None:
+                # e.g. unit tests or a headless/remote-only process
+                return None
             from ..ui.agent_overlay import AgentOverlay
 
             return AgentOverlay(task=task)
@@ -377,6 +451,8 @@ class SkydiveAgent:
             return f"объяснить: {str(action.get('text') or '')[:80]}"
         if act == "ask":
             return f"уточнить: {str(action.get('question') or '')[:80]}"
+        if act == "tool":
+            return f"инструмент {action.get('name')}: {str(action.get('description') or '')[:80]}"
         if act == "done":
             return f"готово: {str(action.get('summary') or '')[:80]}"
         return act
@@ -435,6 +511,41 @@ class SkydiveAgent:
         if not ok:
             return False, "Пользователь отменил действие."
         return True, ""
+
+    async def _authorize_tool(
+        self,
+        name: str,
+        args: dict[str, Any],
+        active: str,
+        confirm: Any | None,
+        overlay: Any | None,
+    ) -> tuple[bool, str]:
+        description = ""
+        if name in {"vision_click", "type_text"}:
+            description = str(args.get("description") or args.get("text") or "")[:200]
+        elif name in {"press_key"}:
+            description = str(args.get("key") or "")
+        window = str(args.get("window") or active or "")
+        decision = evaluate_operator_action(name, description=description, window=window)
+        if not decision.allowed:
+            return False, decision.reason
+        if not decision.needs_confirmation:
+            return True, ""
+        if confirm is None:
+            return False, "Нужно подтверждение пользователя, но оно недоступно."
+        if overlay is not None:
+            overlay.set_status("Жду подтверждения…")
+        try:
+            ok = bool(
+                await confirm(
+                    f"Подтвердите действие «{name}»",
+                    f"Агент хочет выполнить инструмент «{name}».\n{description}".strip(),
+                )
+            )
+        except Exception as exc:
+            log.warning("Agent tool confirm failed: %s", exc)
+            ok = False
+        return (True, "") if ok else (False, "Пользователь отменил действие.")
 
     async def _execute(self, act: str, action: dict[str, Any], shot: Any, overlay: Any | None) -> str:
         if act == "click":

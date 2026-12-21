@@ -29,6 +29,11 @@ def _config(provider="deepseek", mode="manage", engine="google"):
             web_engine=engine,
             max_steps=6,
             max_seconds=90.0,
+            agent_default=False,
+            agent_max_steps=12,
+            agent_max_seconds=180.0,
+            agent_action_speed="balanced",
+            agent_custom_instructions="",
             browser_profile="",
             discord_mute_hotkey="ctrl+shift+m",
             discord_deafen_hotkey="ctrl+shift+d",
@@ -576,3 +581,75 @@ def test_skydive_custom_instructions_reach_planner_and_speed(monkeypatch):
     assert data["success"] is True
     assert "используй Блокнот, а не Word" in captured["text"]
     assert abs(agent._pace(1.0) - 0.5) < 0.001
+
+
+def test_agent_is_default_engine_and_base_prefix_bypasses_it(monkeypatch):
+    cfg = _config("deepseek")
+    cfg.operator.agent_default = True
+    called = {"agent": [], "base": 0}
+    op = V3Operator(config_provider=lambda: cfg, deepseek=object(), ollama=None)
+
+    async def fake_agent(goal, **kwargs):
+        from dekstor_v2.operator.agent import OperatorResult
+
+        called["agent"].append(goal)
+        return OperatorResult(success=True, message="agent:" + goal)
+
+    async def fake_plan(goal, **kwargs):
+        called["base"] += 1
+        return {"action": "chat", "args": {"answer": "base"}}, "v3:deepseek", False
+
+    monkeypatch.setattr(op, "run_agent", fake_agent)
+    monkeypatch.setattr(op, "_plan_with_provider", fake_plan)
+
+    async def scenario():
+        r1 = await op.run("открой Word")
+        assert r1.success and called["agent"] == ["открой Word"]
+        r2 = await op.run("привет")
+        assert r2.success and called["base"] >= 1
+        r3 = await op.run("навыки открой Word")
+        assert r3.success and called["base"] >= 2
+        assert called["agent"] == ["открой Word"]
+
+    asyncio.run(scenario())
+
+
+def test_agent_tool_executor_runs_open_app(monkeypatch):
+    from types import SimpleNamespace
+
+    import dekstor_v2.operator.skydive as sk
+
+    cfg = _config("deepseek")
+    cfg.operator.agent_default = True
+    seen = []
+
+    class FakeDS:
+        calls = 0
+
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            FakeDS.calls += 1
+            if FakeDS.calls == 1:
+                return '{"action":"tool","name":"open_app","args":{"name":"Word"},"description":"открыть Word"}'
+            return '{"action":"done","summary":"ok"}'
+
+    op = V3Operator(config_provider=lambda: cfg, deepseek=FakeDS(), ollama=None)
+
+    async def fake_execute(name, args, **kwargs):
+        seen.append((name, args))
+        return True, "Открыл Word", {}, "app.open"
+
+    monkeypatch.setattr(op, "_execute", fake_execute)
+    shot = SimpleNamespace(path="shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Word")
+
+    async def scenario():
+        res = await op.run_agent("открой Word")
+        assert res.success
+        assert seen and seen[0][0] == "open_app" and seen[0][1]["name"] == "Word"
+        assert "agent:tool" in res.steps
+
+    asyncio.run(scenario())

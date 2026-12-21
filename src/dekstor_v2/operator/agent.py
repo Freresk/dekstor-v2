@@ -527,11 +527,19 @@ class V3Operator:
         if not text:
             result.message = "Пустая задача для ИИ-оператора."
             return result
-        from .skydive import strip_agent_task
+        from .skydive import is_chat_only_task, strip_agent_task, strip_base_task
 
-        agent_task = strip_agent_task(text)
-        if agent_task is not None:
-            return await self.run_agent(agent_task, target=target, source=source, confirm=confirm)
+        base_task = strip_base_task(text)
+        if base_task is not None:
+            if base_task:
+                text = base_task
+                self._goal = text
+        else:
+            agent_task = strip_agent_task(text)
+            if agent_task is not None:
+                return await self.run_agent(agent_task, target=target, source=source, confirm=confirm)
+            if bool(getattr(op, "agent_default", True)) and not is_chat_only_task(text):
+                return await self.run_agent(text, target=target, source=source, confirm=confirm)
         try:
             plan, planner, used_fallback = await self._plan_with_provider(text, target=target)
             result.planner = planner
@@ -720,6 +728,7 @@ class V3Operator:
         from .skydive import SkydiveAgent
 
         started = time.perf_counter()
+        self._goal = goal
         op = self._operator_config()
         provider = str(getattr(op, "provider", "deepseek") or "deepseek").casefold()
         if provider != "deepseek":
@@ -733,12 +742,21 @@ class V3Operator:
                 planner="v3:skydive",
                 action="agent",
             )
+        async def _tool_executor(name: str, args: dict[str, Any]) -> tuple[bool, str]:
+            try:
+                ok, message, _details, _label = await self._execute(name, dict(args), confirm=confirm)
+                return bool(ok), str(message)
+            except Exception as exc:
+                log.warning("Agent tool %s failed: %s", name, exc)
+                return False, f"Инструмент «{name}»: {exc}"
+
         agent = SkydiveAgent(
             self.deepseek,
             max_steps=int(getattr(op, "agent_max_steps", 12) or 12),
             max_seconds=int(getattr(op, "agent_max_seconds", 180) or 180),
             action_speed=str(getattr(op, "agent_action_speed", "balanced") or "balanced"),
             custom_instructions=str(getattr(op, "agent_custom_instructions", "") or ""),
+            tool_executor=_tool_executor,
         )
         data = await agent.run(goal, target=target, confirm=confirm)
         result = OperatorResult(
