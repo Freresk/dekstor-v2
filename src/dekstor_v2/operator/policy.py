@@ -144,6 +144,20 @@ def evaluate_operator_action(
             reason="Ввод текста в окно переписки/почты требует подтверждения.",
         )
     if name == "vision_click" and any(word in low_description for word in _RISKY_CLICK_WORDS):
+        # Discord mic/headphone toggle is a reversible, explicitly requested
+        # action (and the profile/tool path is confirm-free).  Clicking the
+        # mute/deafen icon was being treated as "выключить" → dangerous and
+        # asked for confirmation.  Allow these icon clicks in manage mode.
+        voice_toggle = any(
+            word in low_description
+            for word in ("микрофон", "microphone", "mute", "наушник", "deafen", "заглуш")
+        )
+        if voice_toggle and mode == "manage":
+            return PolicyDecision(
+                allowed=True,
+                action_class=ActionClass.REVERSIBLE,
+                reason="Обратимое переключение микрофона/наушников — без подтверждения.",
+            )
         if mode == "recommend":
             return PolicyDecision(
                 allowed=False,

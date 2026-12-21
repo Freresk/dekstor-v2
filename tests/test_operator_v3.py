@@ -48,6 +48,21 @@ def test_policy_classes_and_matrix():
     assert evaluate_operator_action("web_search_open_first").allowed
     assert evaluate_operator_action("web_search_open_first").action_class == ActionClass.REVERSIBLE
     assert not evaluate_operator_action("web_search_open_first", mode="recommend").allowed
+
+
+def test_discord_mic_icon_click_has_no_confirmation():
+    decision = evaluate_operator_action(
+        "vision_click",
+        description="Нажимаю иконку микрофона в Discord, чтобы выключить микрофон",
+        window="Discord",
+    )
+    assert decision.allowed and not decision.needs_confirmation
+    assert not evaluate_operator_action(
+        "vision_click",
+        description="Нажимаю иконку микрофона в Discord",
+        window="Discord",
+        mode="recommend",
+    ).allowed
     assert evaluate_operator_action("web_search_open_first", mode="recommend").recommendation_only
     for bad in ("shutdown", "restart", "shell", "format", "registry", "unknown"):
         decision = evaluate_operator_action(bad)
