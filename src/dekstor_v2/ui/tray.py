@@ -17,6 +17,7 @@ class TrayIcon(QSystemTrayIcon):
     settings_requested = Signal()
     listen_requested = Signal()
     command_listen_requested = Signal()
+    agent_requested = Signal()
     quit_requested = Signal()
 
     def __init__(self, parent=None) -> None:
@@ -29,6 +30,8 @@ class TrayIcon(QSystemTrayIcon):
         self.chat_action.triggered.connect(self.chat_requested.emit)
         self.listen_action = self.menu.addAction("Голосовой вопрос ИИ")
         self.listen_action.triggered.connect(self.listen_requested.emit)
+        self.agent_action = self.menu.addAction("Агент (Skydive)")
+        self.agent_action.triggered.connect(self.agent_requested.emit)
         self.mic_action = self.menu.addAction("Командный микрофон")
         self.mic_action.setCheckable(True)
         self.mic_action.toggled.connect(self.toggle_mic_requested.emit)

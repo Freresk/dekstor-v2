@@ -207,6 +207,7 @@ class AppController(QObject):
             self.tray.chat_requested.connect(self.window.focus_composer)
             self.tray.listen_requested.connect(self.start_ptt)
             self.tray.command_listen_requested.connect(self.start_command_listen)
+            self.tray.agent_requested.connect(self._open_agent_composer)
             self.tray.toggle_mic_requested.connect(self._toggle_mic_from_tray)
             self.tray.settings_requested.connect(self.open_settings)
             self.tray.quit_requested.connect(self.quit)
@@ -1892,6 +1893,19 @@ class AppController(QObject):
     # ------------------------------------------------------------------
     # Hotkeys.
     # ------------------------------------------------------------------
+    def _open_agent_composer(self) -> None:
+        """Skydive-style entry point from the tray menu."""
+        try:
+            self.window.focus_composer()
+            edit = self.window.chat_page.edit
+            edit.setText("Агент: ")
+            edit.setFocus()
+            cursor = edit.textCursor()
+            cursor.movePosition(cursor.MoveOperation.End)
+            edit.setTextCursor(cursor)
+        except Exception as exc:
+            log.debug("Agent composer focus failed: %s", exc)
+
     def _register_hotkeys(self) -> None:
         mapping: dict[str, Any] = {}
         general = self.config.general

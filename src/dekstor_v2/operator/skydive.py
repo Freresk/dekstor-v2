@@ -1,0 +1,456 @@
+"""Skydive-style continuous desktop agent for Dekstor V3 (Windows).
+
+Skydive (OpenAI, Dec 2026) is a real-time interface that sees the screen and
+clicks/types in any app, shows its own pointer/annotations, lets the user
+watch, pause, take over or stop, and asks before sending messages/permanent
+deletions.  This module implements the core loop for Windows:
+
+    screenshot -> one low-level action -> execute -> screenshot -> ...
+
+It is deliberately provider-isolated: only the selected DeepSeek vision model
+is used for planning the loop.  Mouse/keyboard are sent with desktop_input
+(SendInput), not pyautogui keyboard, because keyboard injection via pyautogui
+silently failed in real V3 user tests.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from typing import Any
+
+from .desktop_input import (
+    active_window_title,
+    capture_full_screen,
+    cursor_pos,
+    send_click,
+    send_drag,
+    send_key_combo,
+    send_scroll,
+    send_unicode_text,
+)
+from .policy import evaluate_operator_action
+from .vision import OperatorVisionError, _parse_json_object
+
+log = logging.getLogger(__name__)
+
+_AGENT_RE = re.compile(r"^\s*!?\s*(?:агент|скайдайв|skydive|agent)\b[\s:,.!\-]*(.*)$", re.IGNORECASE | re.DOTALL)
+
+_CHAT_WORDS = (
+    "discord", "telegram", "whatsapp", "vk", "вконтакте", "messenger", "мессенджер",
+    "outlook", "mail", "почт", "slack", "teams", "instagram", "чат", "переписк",
+)
+
+
+def strip_agent_task(text: str) -> str | None:
+    """Return the task after an 'агент/скайдайв/skydive' prefix, else None."""
+    m = _AGENT_RE.match(text or "")
+    if not m:
+        return None
+    return (m.group(1) or "").strip()
+
+
+def is_guidance_task(task: str) -> bool:
+    low = (task or "").casefold().replace("ё", "е").strip()
+    if not any(low.startswith(w) for w in ("где", "покажи", "как", "подскажи")):
+        return False
+    if any(w in low for w in ("сделай", "нажми", "открой", "запусти", "напиши", "перейди", "включи ", "выключи ")):
+        # "как включить" is a guidance question even though it contains "включи".
+        return low.startswith(("как ", "где ", "покажи", "подскажи")) and "за меня" not in low
+    return True
+
+
+_SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты видишь снимок ВСЕГО экрана и управляешь компьютером мышью и клавиатурой.
+Ты работаешь по одному действию за шаг: получил экран → вернул одно действие → система выполнила → ты снова видишь экран.
+Твоя задача: {task}
+Часть задачи пользователя: {target}
+
+Правила:
+- Действуй реально, а не советуй, если пользователь просит что-то сделать. Если просят «где/покажи/как» — используй point или explain.
+- Не выдумывай координаты: смотри на скриншот, находи кнопку/поле/иконку и указывай её центр в пикселях изображения (0..width-1, 0..height-1).
+- Перед вводом текста сначала кликни в нужное поле; после ввода не нажимай Enter, если это не требуется.
+- Для отправки сообщений/удаления/оплаты/опасных действий система сама спросит подтверждение; описывай действие в description.
+- Если приложение ещё открывается — верни wait 1–2 секунды и посмотри снова.
+- Если задача выполнена — верни done с кратким итогом. Если застрял — fail с причиной.
+- Не более одного действия за шаг. Не работай с банками/паролями/UAC.
+- Отвечай ТОЛЬКО валидным JSON-объектом, без markdown.
+
+Формат действий (ровно один объект):
+{{"action":"click","x":123,"y":456,"button":"left|right|double","description":"что нажимаешь"}}
+{{"action":"type","text":"текст"}}
+{{"action":"key","keys":"ctrl+s|enter|tab|esc|alt+f4|ctrl+v|..."}}
+{{"action":"scroll","x":123,"y":456,"delta":-5}}
+{{"action":"drag","from":[100,200],"to":[500,300]}}
+{{"action":"wait","seconds":1}}
+{{"action":"point","x":123,"y":456,"note":"Вот этот переключатель"}}
+{{"action":"explain","text":"..."}}
+{{"action":"ask","question":"..."}}
+{{"action":"done","summary":"..."}}
+{{"action":"fail","reason":"..."}}
+
+Координаты — пиксели изображения. Размер изображения: {width}×{height}.
+Активное окно: «{active}».
+Последние шаги (для контекста):
+{history}
+"""
+
+
+class SkydiveAgent:
+    def __init__(self, deepseek: Any, *, max_steps: int = 12, max_seconds: int = 180, show_overlay: bool = True):
+        self.deepseek = deepseek
+        self.max_steps = max(1, min(int(max_steps), 20))
+        self.max_seconds = max(20, min(int(max_seconds), 300))
+        self.show_overlay = show_overlay
+
+    # ------------------------------------------------------------- model call
+    async def _plan(
+        self,
+        task: str,
+        shot: Any,
+        history: list[str],
+        active: str,
+        target: str,
+    ) -> dict[str, Any]:
+        if self.deepseek is None:
+            raise OperatorVisionError("DeepSeek-клиент недоступен для режима Агент.")
+        blocks, _uploaded = await self.deepseek.attachment_blocks([str(shot.path)])
+        hist = "\n".join(history[-8:]) if history else "(пока нет)"
+        prompt = _SYSTEM_PROMPT.format(
+            task=task,
+            target=target or "не указана",
+            width=shot.width,
+            height=shot.height,
+            active=active or "не определено",
+            history=hist,
+        )
+        messages = [
+            {"role": "system", "content": "Ты — зрительно-действующий агент Windows. Отвечай только JSON."},
+            {"role": "user", "content": blocks + [{"type": "text", "text": prompt}]},
+        ]
+        raw = ""
+        last_err: Exception | None = None
+        for attempt in range(2):
+            try:
+                raw = await asyncio.wait_for(
+                    self.deepseek.complete(
+                        messages,
+                        model="deepseek-flash",
+                        max_tokens=600,
+                        response_format={"type": "json_object"},
+                    ),
+                    timeout=50.0,
+                )
+                data = _parse_json_object(str(raw or ""))
+                if not isinstance(data, dict) or not data.get("action"):
+                    raise ValueError("в JSON нет поля action")
+                return data
+            except Exception as exc:
+                last_err = exc
+                log.warning("Skydive plan attempt %d failed: %s (raw=%r)", attempt + 1, exc, str(raw or "")[:300])
+                if attempt == 0:
+                    await asyncio.sleep(0.4)
+        raise OperatorVisionError(f"Модель не вернула корректное действие: {last_err}")
+
+    # ------------------------------------------------------------------ loop
+    async def run(
+        self,
+        task: str,
+        *,
+        target: str = "",
+        confirm: Any | None = None,
+    ) -> dict[str, Any]:
+        task = (task or "").strip()
+        if not task:
+            return {"success": False, "message": "Пустая задача для агента.", "steps": [], "planner": "v3:skydive", "details": {}}
+        started = time.monotonic()
+        steps: list[str] = []
+        history: list[str] = []
+        overlay = self._make_overlay(task)
+        guidance = is_guidance_task(task)
+        expected_cursor: tuple[int, int] | None = None
+        last_message = ""
+        success = False
+        try:
+            for step in range(1, self.max_steps + 1):
+                if time.monotonic() - started > self.max_seconds:
+                    last_message = "Остановился: превышено время задачи."
+                    break
+                if await self._paused_or_stopped(overlay):
+                    last_message = "Задача остановлена пользователем."
+                    break
+                if expected_cursor is not None and self._takeover(overlay, expected_cursor):
+                    if await self._paused_or_stopped(overlay):
+                        last_message = "Задача остановлена пользователем."
+                        break
+                    expected_cursor = cursor_pos()
+                    history.append("Пользователь вмешался в управление; пересматриваю экран.")
+                    continue
+                if overlay is not None:
+                    overlay.set_status(f"Шаг {step}/{self.max_steps}: смотрю экран…")
+                    overlay.hide_for_capture()
+                await asyncio.sleep(0.05)
+                shot = await asyncio.to_thread(capture_full_screen)
+                if overlay is not None:
+                    overlay.show_after_capture()
+                active = active_window_title()
+                if overlay is not None:
+                    overlay.set_status(f"Шаг {step}/{self.max_steps}: думаю…")
+                try:
+                    action = await self._plan(task, shot, history, active, target)
+                except Exception as exc:
+                    last_message = f"Не удалось получить действие: {exc}"
+                    steps.append("agent:plan_failed")
+                    break
+                act = str(action.get("action") or "").strip().casefold()
+                act = {
+                    "double_click": "click",
+                    "right_click": "click",
+                    "type_text": "type",
+                    "press_key": "key",
+                    "hotkey": "key",
+                    "finish": "done",
+                }.get(act, act)
+                summary = self._describe(act, action)
+                steps.append(f"agent:{act}")
+                log.info("Skydive step %d/%d: %s (%s)", step, self.max_steps, act, summary)
+
+                if act in {"done", "fail", "point", "explain", "ask"}:
+                    if act == "done":
+                        last_message = str(action.get("summary") or "Готово.").strip() or "Готово."
+                        success = True
+                    elif act == "fail":
+                        last_message = str(action.get("reason") or "Не удалось выполнить задачу.").strip()
+                    elif act == "point":
+                        x, y = self._coords(action, shot)
+                        note = str(action.get("note") or "Вот здесь").strip()
+                        if overlay is not None:
+                            overlay.set_cursor(x, y)
+                            overlay.add_note(x, y, note)
+                            overlay.set_status("Показываю на экране…")
+                        last_message = f"{note} (координаты {x},{y})."
+                        success = True
+                        await asyncio.sleep(5.0)
+                    elif act == "explain":
+                        last_message = str(action.get("text") or "").strip()
+                        success = bool(last_message)
+                    else:  # ask
+                        last_message = str(action.get("question") or "Уточните, пожалуйста.").strip()
+                        success = True
+                    history.append(f"{step}. {summary} → {last_message[:160]}")
+                    break
+
+                ok, why = await self._authorize(act, action, active, confirm, overlay)
+                if not ok:
+                    history.append(f"{step}. {summary} → запрещено/отменено: {why}")
+                    last_message = why
+                    if why.startswith("Пользователь отменил"):
+                        break
+                    continue
+                if await self._paused_or_stopped(overlay):
+                    last_message = "Задача остановлена пользователем."
+                    break
+                try:
+                    result = await self._execute(act, action, shot, overlay)
+                    success = True
+                except Exception as exc:
+                    result = f"ошибка выполнения: {exc}"
+                    success = False
+                    log.warning("Skydive step %d execution failed: %s", step, exc)
+                history.append(f"{step}. {summary} → {result}")
+                expected_cursor = cursor_pos()
+                await asyncio.sleep(0.45)
+            else:
+                last_message = "Достигнут лимит шагов — задача не завершена."
+        finally:
+            if overlay is not None:
+                try:
+                    overlay.close()
+                except Exception:
+                    pass
+        return {
+            "success": success,
+            "message": last_message or ("Готово." if success else "Задача не выполнена."),
+            "steps": steps,
+            "planner": "v3:skydive",
+            "action": "agent",
+            "details": {
+                "steps": len(steps),
+                "guidance": guidance,
+                "history": history[-12:],
+                "latency_ms": int((time.monotonic() - started) * 1000),
+            },
+            "latency_ms": int((time.monotonic() - started) * 1000),
+        }
+
+    # -------------------------------------------------------------- helpers
+    def _make_overlay(self, task: str) -> Any | None:
+        if not self.show_overlay:
+            return None
+        try:
+            from ..ui.agent_overlay import AgentOverlay
+
+            return AgentOverlay(task=task)
+        except Exception as exc:
+            log.warning("Agent overlay unavailable: %s", exc)
+            return None
+
+    async def _paused_or_stopped(self, overlay: Any | None) -> bool:
+        if overlay is None:
+            return False
+        if getattr(overlay, "stop_requested", False):
+            return True
+        if getattr(overlay, "paused", False):
+            overlay.set_status("Пауза — нажмите «Продолжить» или «Стоп»")
+            while getattr(overlay, "paused", False) and not getattr(overlay, "stop_requested", False):
+                await asyncio.sleep(0.12)
+            return bool(getattr(overlay, "stop_requested", False))
+        return False
+
+    def _takeover(self, overlay: Any | None, expected: tuple[int, int]) -> bool:
+        if overlay is None:
+            return False
+        cur = cursor_pos()
+        if abs(cur[0] - expected[0]) + abs(cur[1] - expected[1]) > 28:
+            overlay.set_paused(True, "Вы взяли управление — пауза. Нажмите «Продолжить» или «Стоп».")
+            return True
+        return False
+
+    def _coords(self, action: dict[str, Any], shot: Any) -> tuple[int, int]:
+        try:
+            x = int(round(float(action.get("x"))))
+            y = int(round(float(action.get("y"))))
+        except Exception as exc:
+            raise OperatorVisionError("Не указаны корректные координаты x,y.") from exc
+        if not (0 <= x < shot.width and 0 <= y < shot.height):
+            raise OperatorVisionError(f"Координаты ({x},{y}) вне экрана {shot.width}×{shot.height}.")
+        return x, y
+
+    @staticmethod
+    def _describe(act: str, action: dict[str, Any]) -> str:
+        if act == "click":
+            return f"клик ({action.get('x')},{action.get('y')}): {action.get('description') or ''}".strip()
+        if act == "type":
+            text = str(action.get("text") or "")
+            return f"ввод текста: «{text[:80]}»"
+        if act == "key":
+            return f"клавиши: {action.get('keys')}"
+        if act == "scroll":
+            return f"прокрутка ({action.get('x')},{action.get('y')}) delta={action.get('delta')}"
+        if act == "drag":
+            return f"перетаскивание {action.get('from')} → {action.get('to')}"
+        if act == "wait":
+            return f"ожидание {action.get('seconds', 1)} с"
+        if act == "point":
+            return f"указать ({action.get('x')},{action.get('y')}): {action.get('note') or ''}"
+        if act == "explain":
+            return f"объяснить: {str(action.get('text') or '')[:80]}"
+        if act == "ask":
+            return f"уточнить: {str(action.get('question') or '')[:80]}"
+        if act == "done":
+            return f"готово: {str(action.get('summary') or '')[:80]}"
+        return act
+
+    async def _authorize(
+        self,
+        act: str,
+        action: dict[str, Any],
+        active: str,
+        confirm: Any | None,
+        overlay: Any | None,
+    ) -> tuple[bool, str]:
+        low_active = (active or "").casefold()
+        needs = False
+        title = "Подтвердите действие"
+        text = ""
+        if act == "click":
+            desc = str(action.get("description") or "")
+            decision = evaluate_operator_action("vision_click", description=desc, window=active)
+            if not decision.allowed:
+                return False, decision.reason
+            needs = decision.needs_confirmation
+            title = "Опасное действие"
+            text = f"Агент хочет нажать: «{desc}» в окне «{active}»."
+        elif act == "type":
+            typed = str(action.get("text") or "")
+            decision = evaluate_operator_action("type_text", description=typed[:200], window=active)
+            if not decision.allowed:
+                return False, decision.reason
+            needs = decision.needs_confirmation
+            title = "Ввод текста в переписку"
+            text = f"Агент хочет ввести текст в окно «{active}»:\n\n{typed[:500]}"
+        elif act == "key":
+            keys = str(action.get("keys") or "").strip()
+            decision = evaluate_operator_action("press_key", description=keys, window=active)
+            if not decision.allowed:
+                return False, decision.reason
+            needs = decision.needs_confirmation
+            title = "Опасная клавиша"
+            text = f"Агент хочет нажать {keys} в окне «{active}»."
+            if keys.casefold() in {"enter", "return", "ctrl+enter"} and any(w in low_active for w in _CHAT_WORDS):
+                needs = True
+                title = "Отправить сообщение?"
+                text = f"Агент нажмёт {keys} в окне «{active}» — это может отправить сообщение."
+        if not needs:
+            return True, ""
+        if confirm is None:
+            return False, "Нужно подтверждение пользователя, но оно недоступно."
+        if overlay is not None:
+            overlay.set_status("Жду подтверждения…")
+        try:
+            ok = bool(await confirm(title, text))
+        except Exception as exc:
+            log.warning("Agent confirm failed: %s", exc)
+            ok = False
+        if not ok:
+            return False, "Пользователь отменил действие."
+        return True, ""
+
+    async def _execute(self, act: str, action: dict[str, Any], shot: Any, overlay: Any | None) -> str:
+        if act == "click":
+            x, y = self._coords(action, shot)
+            if overlay is not None:
+                overlay.set_cursor(x, y)
+                overlay.set_status(f"Кликаю: {action.get('description') or ''}".strip())
+            button = str(action.get("button") or "left").casefold()
+            if button == "double":
+                send_click(x, y, double=True)
+            elif button == "right":
+                send_click(x, y, button="right")
+            else:
+                send_click(x, y)
+            return f"клик выполнен ({x},{y})"
+        if act == "type":
+            text = str(action.get("text") or "")
+            if not text:
+                return "пустой текст — пропущено"
+            if overlay is not None:
+                overlay.set_status("Печатаю текст…")
+            await asyncio.to_thread(send_unicode_text, text)
+            return f"введено {len(text)} символов"
+        if act == "key":
+            keys = str(action.get("keys") or "").strip()
+            if not keys:
+                return "пустая комбинация — пропущено"
+            await asyncio.to_thread(send_key_combo, keys)
+            return f"нажато {keys}"
+        if act == "scroll":
+            x, y = self._coords(action, shot)
+            delta = int(action.get("delta") or -3)
+            send_scroll(x, y, delta)
+            return f"прокручено на {delta}"
+        if act == "drag":
+            from_ = action.get("from") or []
+            to = action.get("to") or []
+            if not (isinstance(from_, list) and isinstance(to, list) and len(from_) == 2 and len(to) == 2):
+                raise OperatorVisionError("drag требует from:[x,y] и to:[x,y]")
+            send_drag(int(from_[0]), int(from_[1]), int(to[0]), int(to[1]))
+            return "перетаскивание выполнено"
+        if act == "wait":
+            wait_s = float(action.get("seconds") or 1.0)
+            wait_s = max(0.2, min(wait_s, 10.0))
+            await asyncio.sleep(wait_s)
+            return f"подождал {wait_s:g} с"
+        raise OperatorVisionError(f"Неизвестное действие агента: {act}")

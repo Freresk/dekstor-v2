@@ -49,6 +49,10 @@ def operator_hint(text: str) -> bool:
     low = (text or "").casefold().replace("ё", "е")
     if not low:
         return False
+    # Skydive-style continuous desktop agent: "агент ...", "скайдайв ...",
+    # "skydive ..." always goes to the V3 operator (never the legacy parser).
+    if re.match(r"^\s*!?\s*(?:агент|скайдайв|skydive|agent)\b", low):
+        return True
     if _has_discord_action(low) or _has_tanks_action(low) or _has_youtube_action(low) or _has_result_action(low):
         return True
     # All web search goes through the managed Dekstor browser in V3 so that a

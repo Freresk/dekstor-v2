@@ -1,0 +1,272 @@
+"""Low-level desktop input and full-screen capture for the Skydive-style agent.
+
+Keyboard events from pyautogui were not delivered in the user's actual V3
+session (Ctrl+N, Ctrl+V, Ctrl+Shift+M all silently did nothing), while mouse
+clicks worked.  This module therefore sends keyboard input through Windows
+SendInput directly (including KEYEVENTF_UNICODE for Cyrillic text) and keeps
+pyautogui only as a fallback for mouse events.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import time
+from ctypes import wintypes
+from pathlib import Path
+from typing import Any
+
+from ..constants import cache_dir
+
+_ULONG_PTR = ctypes.c_size_t
+_KEYEVENTF_KEYUP = 0x0002
+_KEYEVENTF_UNICODE = 0x0004
+_KEYEVENTF_EXTENDEDKEY = 0x0001
+_INPUT_KEYBOARD = 1
+
+_USER32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", _ULONG_PTR),
+    ]
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", _ULONG_PTR),
+    ]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+_VK = {
+    "ctrl": 0x11,
+    "control": 0x11,
+    "alt": 0x12,
+    "shift": 0x10,
+    "win": 0x5B,
+    "cmd": 0x5B,
+    "enter": 0x0D,
+    "return": 0x0D,
+    "tab": 0x09,
+    "esc": 0x1B,
+    "escape": 0x1B,
+    "space": 0x20,
+    "backspace": 0x08,
+    "delete": 0x2E,
+    "del": 0x2E,
+    "insert": 0x2D,
+    "home": 0x24,
+    "end": 0x23,
+    "pageup": 0x21,
+    "pagedown": 0x22,
+    "up": 0x26,
+    "down": 0x28,
+    "left": 0x25,
+    "right": 0x27,
+    "printscreen": 0x2C,
+    "pause": 0x13,
+    "capslock": 0x14,
+}
+for _i in range(1, 13):
+    _VK[f"f{_i}"] = 0x6F + _i
+
+
+def _send_inputs(inputs: list[_INPUT]) -> None:
+    if not inputs:
+        return
+    if _USER32 is None:
+        raise RuntimeError("SendInput доступен только на Windows")
+    array = (_INPUT * len(inputs))(*inputs)
+    sent = _USER32.SendInput(len(inputs), ctypes.byref(array), ctypes.sizeof(_INPUT))
+    if sent != len(inputs):
+        raise RuntimeError(f"SendInput отправил {sent} из {len(inputs)} событий")
+
+
+def _vk_event(vk: int, *, up: bool = False) -> _INPUT:
+    inp = _INPUT()
+    inp.type = _INPUT_KEYBOARD
+    inp.ki = _KEYBDINPUT(
+        wVk=vk,
+        wScan=0,
+        dwFlags=_KEYEVENTF_KEYUP if up else 0,
+        time=0,
+        dwExtraInfo=0,
+    )
+    return inp
+
+
+def _unicode_event(code_unit: int, *, up: bool = False) -> _INPUT:
+    inp = _INPUT()
+    inp.type = _INPUT_KEYBOARD
+    flags = _KEYEVENTF_UNICODE
+    if up:
+        flags |= _KEYEVENTF_KEYUP
+    inp.ki = _KEYBDINPUT(
+        wVk=0,
+        wScan=code_unit,
+        dwFlags=flags,
+        time=0,
+        dwExtraInfo=0,
+    )
+    return inp
+
+
+def _vk_for(token: str) -> int:
+    low = token.casefold().strip()
+    if low in _VK:
+        return _VK[low]
+    if len(low) == 1:
+        # VkKeyScanW maps a character to its virtual-key code; the high byte
+        # contains the required shift state.  For plain ASCII letters/digits
+        # this is straightforward; Cyrillic letters use Unicode events instead.
+        res = _USER32.VkKeyScanW(ord(low))
+        if res != -1:
+            return res & 0xFF
+    raise ValueError(f"Неизвестная клавиша: {token}")
+
+
+def send_unicode_text(text: str, *, per_char_delay: float = 0.012) -> int:
+    """Type Unicode text via SendInput KEYEVENTF_UNICODE.
+
+    Works for Cyrillic/latin regardless of the active keyboard layout.
+    Returns the number of UTF-16 code units sent.
+    """
+    data = str(text or "").encode("utf-16-le")
+    units = [int.from_bytes(data[i : i + 2], "little") for i in range(0, len(data), 2)]
+    if not units:
+        return 0
+    # Send in small batches to stay responsive and allow the target to process.
+    for start in range(0, len(units), 24):
+        batch = units[start : start + 24]
+        events: list[_INPUT] = []
+        for unit in batch:
+            events.append(_unicode_event(unit))
+            events.append(_unicode_event(unit, up=True))
+        _send_inputs(events)
+        time.sleep(max(0.0, per_char_delay) * len(batch))
+    return len(units)
+
+
+def send_key_combo(combo: str) -> None:
+    """Send a key combo such as 'enter', 'ctrl+v', 'alt+tab', 'ctrl+shift+m'."""
+    tokens = [t.strip() for t in str(combo or "").replace(" ", "").split("+") if t.strip()]
+    if not tokens:
+        raise ValueError("Пустая комбинация клавиш")
+    modifiers = {"ctrl", "control", "alt", "shift", "win", "cmd"}
+    vks: list[tuple[int, bool]] = []
+    for token in tokens:
+        low = token.casefold()
+        vk = _vk_for(low)
+        # Alt on its own can be treated specially in some apps; still send
+        # virtual key down/up like a normal key.
+        vks.append((vk, low in modifiers))
+    events: list[_INPUT] = []
+    for vk, _mod in vks:
+        events.append(_vk_event(vk))
+    for vk, _mod in reversed(vks):
+        events.append(_vk_event(vk, up=True))
+    _send_inputs(events)
+    time.sleep(0.03)
+
+
+def send_click(x: int, y: int, *, button: str = "left", double: bool = False) -> None:
+    """Move the pointer and click; uses pyautogui (mouse injection is proven)."""
+    import pyautogui
+
+    px, py = int(x), int(y)
+    pyautogui.moveTo(px, py, duration=0.08)
+    if button == "right":
+        pyautogui.rightClick(px, py)
+    elif double:
+        pyautogui.doubleClick(px, py, interval=0.1)
+    else:
+        pyautogui.click(px, py)
+    time.sleep(0.12)
+
+
+def send_scroll(x: int, y: int, delta: int) -> None:
+    import pyautogui
+
+    pyautogui.moveTo(int(x), int(y), duration=0.05)
+    pyautogui.scroll(int(delta))
+    time.sleep(0.15)
+
+
+def send_drag(x1: int, y1: int, x2: int, y2: int) -> None:
+    import pyautogui
+
+    pyautogui.moveTo(int(x1), int(y1), duration=0.08)
+    pyautogui.dragTo(int(x2), int(y2), duration=0.35, button="left")
+    time.sleep(0.2)
+
+
+def cursor_pos() -> tuple[int, int]:
+    try:
+        import win32api
+
+        pos = win32api.GetCursorPos()
+        return int(pos[0]), int(pos[1])
+    except Exception:
+        return 0, 0
+
+
+def screen_size() -> tuple[int, int]:
+    try:
+        import win32api
+        import win32con
+
+        w = win32api.GetSystemMetrics(win32con.SM_CXSCREEN)
+        h = win32api.GetSystemMetrics(win32con.SM_CYSCREEN)
+        return int(w), int(h)
+    except Exception:
+        return 1920, 1080
+
+
+class ScreenShot:
+    def __init__(self, path: Path, width: int, height: int, left: int = 0, top: int = 0):
+        self.path = path
+        self.width = width
+        self.height = height
+        self.left = left
+        self.top = top
+
+
+def capture_full_screen(*, prefix: str = "agent") -> ScreenShot:
+    """Capture the primary screen into the app's screenshots folder."""
+    from PIL import ImageGrab
+
+    folder = cache_dir() / "screenshots"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = folder / f"{prefix}-{stamp}-{int(time.time() * 1000) % 1000:03d}.png"
+    image = ImageGrab.grab()
+    image.save(path)
+    return ScreenShot(path=path, width=image.width, height=image.height)
+
+
+def active_window_title() -> str:
+    try:
+        import win32gui
+
+        hwnd = win32gui.GetForegroundWindow()
+        return str(win32gui.GetWindowText(hwnd) or "") if hwnd else ""
+    except Exception:
+        return ""

@@ -445,3 +445,86 @@ def test_local_vision_click_never_calls_cloud(monkeypatch):
         assert details["verification"] == "local_vision_click"
 
     asyncio.run(scenario())
+
+
+def test_skydive_prefix_guidance_and_router():
+    from dekstor_v2.operator.skydive import is_guidance_task, strip_agent_task
+
+    assert strip_agent_task("агент открой настройки и включи тёмную тему") == "открой настройки и включи тёмную тему"
+    assert strip_agent_task("!скайдайв: покажи, где кнопка сохранить") == "покажи, где кнопка сохранить"
+    assert strip_agent_task("skydive сделай скриншот") == "сделай скриншот"
+    assert strip_agent_task("открой Word") is None
+    assert is_guidance_task("где включить тёмную тему?")
+    assert is_guidance_task("покажи кнопку сохранить")
+    assert not is_guidance_task("открой настройки и включи тёмную тему")
+    assert should_use_operator("агент открой настройки", Intent("run_app"))
+    assert should_use_operator("скайдайв покажи кнопку", Intent("none"))
+
+
+def test_skydive_loop_click_then_done(monkeypatch):
+    from types import SimpleNamespace
+
+    import dekstor_v2.operator.skydive as sk
+
+    cfg = _config("deepseek")
+    responses = iter(
+        [
+            '{"action":"click","x":100,"y":200,"description":"кнопка ОК"}',
+            '{"action":"done","summary":"Готово: нажал ОК."}',
+        ]
+    )
+    calls = {"click": 0}
+
+    class FakeDeepSeek:
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "screenshot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            return next(responses)
+
+    shot = SimpleNamespace(path="shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "send_click", lambda x, y, **k: calls.__setitem__("click", calls["click"] + 1))
+    monkeypatch.setattr(sk, "cursor_pos", lambda: (100, 200))
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Word")
+    op = V3Operator(config_provider=lambda: cfg, deepseek=FakeDeepSeek(), ollama=None)
+
+    async def scenario():
+        data = await sk.SkydiveAgent(FakeDeepSeek(), show_overlay=False).run("нажми ОК в Word")
+        assert data["success"] is True
+        assert "нажал ОК" in data["message"]
+        assert data["steps"] == ["agent:click", "agent:done"]
+        assert calls["click"] == 1
+        assert data["details"]["steps"] == 2
+
+    asyncio.run(scenario())
+
+
+def test_skydive_chat_typing_requires_confirmation():
+    import dekstor_v2.operator.skydive as sk
+
+    cfg = _config("deepseek")
+    agent = sk.SkydiveAgent(deepseek=object(), show_overlay=False)
+    asked = []
+
+    async def confirm(title, text):
+        asked.append((title, text))
+        return True
+
+    async def scenario():
+        ok, why = await agent._authorize(
+            "type", {"text": "привет"}, "Discord", confirm, None
+        )
+        assert ok and why == ""
+        assert asked and "переписк" in asked[0][0].casefold()
+        ok2, why2 = await agent._authorize(
+            "key", {"keys": "enter"}, "Discord", confirm, None
+        )
+        assert ok2 and len(asked) == 2
+        assert "Отправить" in asked[1][0]
+        bad, why3 = await agent._authorize(
+            "key", {"keys": "win+r"}, "Word", confirm, None
+        )
+        assert not bad and "запрещ" in why3.casefold() or "недоступ" in why3.casefold() or why3
+
+    asyncio.run(scenario())

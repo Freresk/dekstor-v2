@@ -527,6 +527,11 @@ class V3Operator:
         if not text:
             result.message = "Пустая задача для ИИ-оператора."
             return result
+        from .skydive import strip_agent_task
+
+        agent_task = strip_agent_task(text)
+        if agent_task is not None:
+            return await self.run_agent(agent_task, target=target, source=source, confirm=confirm)
         try:
             plan, planner, used_fallback = await self._plan_with_provider(text, target=target)
             result.planner = planner
@@ -702,6 +707,40 @@ class V3Operator:
                 "V3 operator result: success=%s action=%s planner=%s latency_ms=%s message=%r",
                 result.success, result.action, result.planner, result.latency_ms, result.message[:300],
             )
+
+    async def run_agent(
+        self,
+        goal: str,
+        *,
+        target: str = "",
+        source: str = "voice_command",
+        confirm: ConfirmCallback | None = None,
+    ) -> OperatorResult:
+        """Skydive-style continuous see-plan-act loop (prefix 'агент/скайдайв')."""
+        from .skydive import SkydiveAgent
+
+        started = time.perf_counter()
+        op = self._operator_config()
+        agent = SkydiveAgent(
+            self.deepseek,
+            max_steps=max(12, int(getattr(op, "max_steps", 12) or 12)),
+            max_seconds=max(120, int(getattr(op, "max_seconds", 120) or 120)),
+        )
+        data = await agent.run(goal, target=target, confirm=confirm)
+        result = OperatorResult(
+            success=bool(data.get("success")),
+            message=str(data.get("message") or ""),
+            steps=list(data.get("steps") or []),
+            planner=str(data.get("planner") or "v3:skydive"),
+            action="agent",
+            details=dict(data.get("details") or {}),
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+        log.info(
+            "V3 agent result: success=%s steps=%d latency_ms=%d message=%r",
+            result.success, len(result.steps), result.latency_ms, result.message[:300],
+        )
+        return result
 
     def close_sync(self) -> None:
         """Stop the managed browser without waiting for an event loop.
