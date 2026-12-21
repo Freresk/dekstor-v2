@@ -240,6 +240,7 @@ class SkydiveAgent:
         guidance = is_guidance_task(task)
         expected_cursor: tuple[int, int] | None = None
         task_extras: list[str] = []
+        open_counts: dict[str, int] = {}
         last_message = ""
         success = False
         terminal_success: bool | None = None
@@ -356,6 +357,18 @@ class SkydiveAgent:
                         raw_tool_args = action.get("arguments")
                     tool_args = raw_tool_args if isinstance(raw_tool_args, dict) else {}
                     tool_args = self._normalize_tool_args(tool_name, dict(tool_args), action, active)
+                    if tool_name == "open_app":
+                        app_key = str(tool_args.get("name") or "").casefold()
+                        open_counts[app_key] = open_counts.get(app_key, 0) + 1
+                        if open_counts[app_key] > 2:
+                            last_message = (
+                                f"Приложение «{app_key}» не заработало после двух попыток открытия — "
+                                "останавливаюсь, чтобы не открывать его снова."
+                            )
+                            terminal_success = False
+                            steps.append("agent:tool_limit")
+                            history.append(f"{step}. open_app {app_key}: лимит двух попыток")
+                            break
                     if not tool_name or self.tool_executor is None:
                         history.append(f"{step}. инструмент {tool_name or '?'} недоступен")
                         continue
@@ -372,12 +385,13 @@ class SkydiveAgent:
                     if overlay is not None:
                         overlay.set_status(f"Инструмент: {tool_name}…")
                     try:
+                        tool_timeout = 35.0 if tool_name.startswith("discord_") else 50.0
                         ok_tool, tool_message = await asyncio.wait_for(
-                            self.tool_executor(tool_name, tool_args), timeout=50.0
+                            self.tool_executor(tool_name, tool_args), timeout=tool_timeout
                         )
                     except asyncio.TimeoutError:
-                        ok_tool, tool_message = False, f"инструмент «{tool_name}» не ответил за 50 с"
-                        log.warning("Skydive tool %s timed out after 50 s", tool_name)
+                        ok_tool, tool_message = False, f"инструмент «{tool_name}» не ответил вовремя"
+                        log.warning("Skydive tool %s timed out", tool_name)
                     except Exception as exc:
                         ok_tool, tool_message = False, f"ошибка инструмента: {exc}"
                         log.warning("Skydive tool %s failed: %s", tool_name, exc)
@@ -460,12 +474,19 @@ class SkydiveAgent:
         if getattr(overlay, "paused", False):
             overlay.set_status("Пауза — нажмите «Продолжить» или «Стоп»")
             auto = bool(getattr(overlay, "pause_auto", False))
-            resume_at = time.monotonic() + 18.0
+            last_pos = cursor_pos()
+            last_move = time.monotonic()
             while getattr(overlay, "paused", False) and not getattr(overlay, "stop_requested", False):
-                if auto and time.monotonic() >= resume_at:
-                    log.info("Skydive: auto-resume after mouse-takeover pause")
-                    overlay.set_paused(False, "Продолжаю после паузы…", auto=False)
-                    break
+                if auto:
+                    cur = cursor_pos()
+                    now = time.monotonic()
+                    if cur != last_pos:
+                        last_pos = cur
+                        last_move = now
+                    elif now - last_move >= 2.5:
+                        log.info("Skydive: auto-resume — mouse idle for 2.5 s")
+                        overlay.set_paused(False, "Продолжаю после паузы…", auto=False)
+                        break
                 await asyncio.sleep(0.12)
             return bool(getattr(overlay, "stop_requested", False))
         return False

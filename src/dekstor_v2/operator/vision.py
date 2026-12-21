@@ -61,6 +61,16 @@ def _parse_json_object(raw: str) -> dict[str, Any]:
                 return value
         except Exception:
             continue
+    # Models sometimes append stray text or a second JSON object ("|}" etc.).
+    # Try to decode the first complete object from each opening brace.
+    decoder = json.JSONDecoder(strict=False)
+    for start in [i for i, ch in enumerate(text) if ch == "{"][:6]:
+        try:
+            value, _end = decoder.raw_decode(text[start:])
+            if isinstance(value, dict):
+                return value
+        except Exception:
+            continue
     raise OperatorVisionError("Vision-модель вернула не JSON.")
 
 
@@ -426,7 +436,12 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
             raise OperatorVisionError(f"Не найден ярлык/приложение «{raw}».")
     else:
         try:
-            subprocess.Popen([launch_target])
+            # Word/Excel create work files in the current directory too; the
+            # V3 install folder lives under a workspace with restrictive ACLs
+            # (DSH sandbox DENY delete-child), which caused Word's "не удалось
+            # создать рабочий файл. Проверьте переменную среды TEMP".  Launch
+            # apps with a clean per-user working directory.
+            subprocess.Popen([launch_target], cwd=str(Path.home()))
         except OSError as exc:
             raise OperatorVisionError(f"Не удалось запустить «{raw}»: {exc}") from exc
     deadline = time.time() + timeout

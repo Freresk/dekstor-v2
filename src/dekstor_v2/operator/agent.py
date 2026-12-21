@@ -449,7 +449,7 @@ class V3Operator:
         delivered in this environment, while mouse clicks work.  We click the
         icon and verify the resulting state with DeepSeek vision.
         """
-        cv = CloudVision(self.deepseek, timeout=20.0)
+        cv = CloudVision(self.deepseek, timeout=12.0)
         is_mic = kind == "mic"
         label = "микрофон" if is_mic else "наушники (deafen)"
         icon_desc = (

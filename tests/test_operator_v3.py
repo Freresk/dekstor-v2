@@ -750,3 +750,12 @@ def test_desktop_input_key_mapping_latin_under_russian_layout():
     assert _vk_for("a") == 0x41
     assert _vk_for("5") == 0x35
     assert _vk_for("enter") == 0x0D
+
+
+def test_parse_json_object_salvages_first_complete_object():
+    from dekstor_v2.operator.vision import _parse_json_object
+
+    a = _parse_json_object('{"action":"click","x":1,"y":2}\n\nuser{"action":"done"}')
+    assert a["action"] == "click"
+    b = _parse_json_object('{"action":"tool","name":"open_app","args":{"name":"Word"}}|}')
+    assert b["name"] == "open_app"

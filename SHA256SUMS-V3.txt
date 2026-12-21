@@ -1,1 +1,1 @@
-e9caf823d035b78d76be2ad54ac15923219812569eb6ca7c01aba4a2f459a0b5  DekstorV3Test-Setup-3.0.0-alpha.20.exe
+  DekstorV3Test-Setup-3.0.0-alpha.21.exe
