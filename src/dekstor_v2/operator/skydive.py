@@ -67,6 +67,8 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 Ты работаешь по одному действию за шаг: получил экран → вернул одно действие → система выполнила → ты снова видишь экран.
 Твоя задача: {task}
 Часть задачи пользователя: {target}
+Дополнительные указания пользователя (следуй им, если они не противоречат безопасности): {extra}
+Пользовательские инструкции из настроек: {custom}
 
 Правила:
 - Действуй реально, а не советуй, если пользователь просит что-то сделать. Если просят «где/покажи/как» — используй point или explain.
@@ -99,11 +101,26 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 
 
 class SkydiveAgent:
-    def __init__(self, deepseek: Any, *, max_steps: int = 12, max_seconds: int = 180, show_overlay: bool = True):
+    def __init__(
+        self,
+        deepseek: Any,
+        *,
+        max_steps: int = 12,
+        max_seconds: int = 180,
+        show_overlay: bool = True,
+        action_speed: str = "balanced",
+        custom_instructions: str = "",
+    ):
         self.deepseek = deepseek
         self.max_steps = max(1, min(int(max_steps), 20))
         self.max_seconds = max(20, min(int(max_seconds), 300))
         self.show_overlay = show_overlay
+        self.action_speed = action_speed if action_speed in {"deliberate", "balanced", "fast"} else "balanced"
+        self.custom_instructions = (custom_instructions or "").strip()
+
+    def _pace(self, seconds: float) -> float:
+        factor = {"deliberate": 1.7, "balanced": 1.0, "fast": 0.5}.get(self.action_speed, 1.0)
+        return max(0.05, float(seconds) * factor)
 
     # ------------------------------------------------------------- model call
     async def _plan(
@@ -113,6 +130,7 @@ class SkydiveAgent:
         history: list[str],
         active: str,
         target: str,
+        extras: list[str] | None = None,
     ) -> dict[str, Any]:
         if self.deepseek is None:
             raise OperatorVisionError("DeepSeek-клиент недоступен для режима Агент.")
@@ -125,6 +143,8 @@ class SkydiveAgent:
             height=shot.height,
             active=active or "не определено",
             history=hist,
+            extra="; ".join(extras or []) or "(нет)",
+            custom=self.custom_instructions or "(нет)",
         )
         messages = [
             {"role": "system", "content": "Ты — зрительно-действующий агент Windows. Отвечай только JSON."},
@@ -171,6 +191,7 @@ class SkydiveAgent:
         overlay = self._make_overlay(task)
         guidance = is_guidance_task(task)
         expected_cursor: tuple[int, int] | None = None
+        task_extras: list[str] = []
         last_message = ""
         success = False
         try:
@@ -181,6 +202,13 @@ class SkydiveAgent:
                 if await self._paused_or_stopped(overlay):
                     last_message = "Задача остановлена пользователем."
                     break
+                if overlay is not None:
+                    try:
+                        for added in overlay.take_instructions():
+                            task_extras.append(added)
+                            history.append(f"Пользователь добавил указание: {added}")
+                    except Exception:
+                        pass
                 if expected_cursor is not None and self._takeover(overlay, expected_cursor):
                     if await self._paused_or_stopped(overlay):
                         last_message = "Задача остановлена пользователем."
@@ -199,7 +227,7 @@ class SkydiveAgent:
                 if overlay is not None:
                     overlay.set_status(f"Шаг {step}/{self.max_steps}: думаю…")
                 try:
-                    action = await self._plan(task, shot, history, active, target)
+                    action = await self._plan(task, shot, history, active, target, task_extras)
                 except Exception as exc:
                     last_message = f"Не удалось получить действие: {exc}"
                     steps.append("agent:plan_failed")
@@ -232,7 +260,7 @@ class SkydiveAgent:
                             overlay.set_status("Показываю на экране…")
                         last_message = f"{note} (координаты {x},{y})."
                         success = True
-                        await asyncio.sleep(5.0)
+                        await asyncio.sleep(self._pace(5.0))
                     elif act == "explain":
                         last_message = str(action.get("text") or "").strip()
                         success = bool(last_message)
@@ -261,7 +289,7 @@ class SkydiveAgent:
                     log.warning("Skydive step %d execution failed: %s", step, exc)
                 history.append(f"{step}. {summary} → {result}")
                 expected_cursor = cursor_pos()
-                await asyncio.sleep(0.45)
+                await asyncio.sleep(self._pace(0.45))
             else:
                 last_message = "Достигнут лимит шагов — задача не завершена."
         finally:

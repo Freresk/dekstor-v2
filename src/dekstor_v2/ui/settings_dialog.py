@@ -1226,6 +1226,17 @@ class SettingsDialog(QDialog):
         self.operator_engine_combo.addItem("Google", "google")
         self.operator_engine_combo.addItem("Яндекс", "yandex")
         form.addRow("Поиск в управляемом браузере:", self.operator_engine_combo)
+        self.agent_speed_combo = QComboBox()
+        self.agent_speed_combo.addItem("Вдумчиво — медленнее, паузы заметнее", "deliberate")
+        self.agent_speed_combo.addItem("Сбалансированно", "balanced")
+        self.agent_speed_combo.addItem("Быстро — минимальные паузы", "fast")
+        form.addRow("Скорость действий Агента:", self.agent_speed_combo)
+        self.agent_instructions_edit = QPlainTextEdit()
+        self.agent_instructions_edit.setMaximumHeight(90)
+        self.agent_instructions_edit.setPlaceholderText(
+            "Например: используй Блокнот вместо Word; не открывай лишние окна; отвечай по-русски."
+        )
+        form.addRow("Инструкции для Агента:", self.agent_instructions_edit)
         self.operator_browser_engine_hint = QLabel(
             "Веб-задачи идут в отдельном Chrome-профиле «Dekstor V3» (не в основном Chrome). "
             "Discord: микрофон/наушники — горячие клавиши профиля. «Танки»: ярлык → кнопка «Играть»."
@@ -2296,6 +2307,13 @@ class SettingsDialog(QDialog):
                 getattr(operator, "web_engine", "google")
             )
             self.operator_engine_combo.setCurrentIndex(max(0, engine_index))
+            speed_index = self.agent_speed_combo.findData(
+                getattr(operator, "agent_action_speed", "balanced")
+            )
+            self.agent_speed_combo.setCurrentIndex(max(0, speed_index))
+            self.agent_instructions_edit.setPlainText(
+                str(getattr(operator, "agent_custom_instructions", "") or "")
+            )
 
         remote = config.remote
         self.remote_enabled_check.setChecked(remote.enabled)
@@ -2424,6 +2442,8 @@ class SettingsDialog(QDialog):
                 "provider": self.operator_provider_combo.currentData() or "deepseek",
                 "mode": self.operator_mode_combo.currentData() or "manage",
                 "web_engine": self.operator_engine_combo.currentData() or "google",
+                "agent_action_speed": self.agent_speed_combo.currentData() or "balanced",
+                "agent_custom_instructions": self.agent_instructions_edit.toPlainText().strip(),
             },
             "remote": {
                 "enabled": self.remote_enabled_check.isChecked(),

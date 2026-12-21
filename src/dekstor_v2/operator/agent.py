@@ -735,8 +735,10 @@ class V3Operator:
             )
         agent = SkydiveAgent(
             self.deepseek,
-            max_steps=max(12, int(getattr(op, "max_steps", 12) or 12)),
-            max_seconds=max(120, int(getattr(op, "max_seconds", 120) or 120)),
+            max_steps=int(getattr(op, "agent_max_steps", 12) or 12),
+            max_seconds=int(getattr(op, "agent_max_seconds", 180) or 180),
+            action_speed=str(getattr(op, "agent_action_speed", "balanced") or "balanced"),
+            custom_instructions=str(getattr(op, "agent_custom_instructions", "") or ""),
         )
         data = await agent.run(goal, target=target, confirm=confirm)
         result = OperatorResult(

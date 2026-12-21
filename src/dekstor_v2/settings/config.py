@@ -210,6 +210,11 @@ class OperatorConfig(_Section):
     web_engine: Literal["google", "yandex"] = "google"
     max_steps: int = Field(default=6, ge=1, le=16)
     max_seconds: float = Field(default=90.0, ge=10.0, le=300.0)
+    # Skydive-style "Агент" mode: action pace, custom instructions and limits.
+    agent_action_speed: Literal["deliberate", "balanced", "fast"] = "balanced"
+    agent_custom_instructions: str = ""
+    agent_max_steps: int = Field(default=12, ge=1, le=20)
+    agent_max_seconds: float = Field(default=180.0, ge=30.0, le=300.0)
     browser_profile: str = ""
     discord_mute_hotkey: str = "ctrl+shift+m"
     discord_deafen_hotkey: str = "ctrl+shift+d"

@@ -546,3 +546,33 @@ def test_agent_mode_refuses_local_provider_without_calling_deepseek():
         assert res.steps == ["agent:provider_unsupported"]
 
     asyncio.run(scenario())
+
+
+def test_skydive_custom_instructions_reach_planner_and_speed(monkeypatch):
+    from types import SimpleNamespace
+
+    import dekstor_v2.operator.skydive as sk
+
+    captured: dict[str, str] = {}
+
+    class FakeDeepSeek:
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            captured["text"] = str(messages)
+            return '{"action":"done","summary":"ок"}'
+
+    shot = SimpleNamespace(path="shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Блокнот")
+    agent = sk.SkydiveAgent(
+        FakeDeepSeek(),
+        show_overlay=False,
+        action_speed="fast",
+        custom_instructions="используй Блокнот, а не Word",
+    )
+    data = asyncio.run(agent.run("напиши привет"))
+    assert data["success"] is True
+    assert "используй Блокнот, а не Word" in captured["text"]
+    assert abs(agent._pace(1.0) - 0.5) < 0.001

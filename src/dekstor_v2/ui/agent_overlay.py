@@ -1,4 +1,4 @@
-﻿"""Skydive-style on-screen overlay: own pointer, notes, Pause/Stop controls.
+"""Skydive-style on-screen overlay: own pointer, notes, Pause/Stop controls.
 
 The canvas is click-through (WindowTransparentForInput) so the user can keep
 working / take over; a small separate topmost control window holds Pause and
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QWidget,
 )
@@ -106,17 +107,36 @@ class _Control(QWidget):
         layout.setSpacing(8)
         self.status = QLabel("Агент Dekstor")
         self.status.setMaximumWidth(520)
+        self.instruction_edit = QLineEdit()
+        self.instruction_edit.setPlaceholderText("Новое указание агенту…")
+        self.instruction_edit.setFixedWidth(220)
+        self.instruction_edit.setStyleSheet(
+            "QLineEdit { color: #eaf7ff; background: #0c1d2b; border: 1px solid #2b5873; "
+            "border-radius: 7px; padding: 5px 8px; font-family: 'Segoe UI'; font-size: 12px; }"
+        )
+        self.instruction_edit.returnPressed.connect(self._submit_instruction)
+        self.add_instruction_button = QPushButton("Добавить")
+        self.add_instruction_button.clicked.connect(self._submit_instruction)
         self.pause_button = QPushButton("Пауза")
         self.stop_button = QPushButton("Стоп")
         self.pause_button.clicked.connect(self._toggle_pause)
         self.stop_button.clicked.connect(overlay._stop)
         layout.addWidget(self.status)
+        layout.addWidget(self.instruction_edit)
+        layout.addWidget(self.add_instruction_button)
         layout.addWidget(self.pause_button)
         layout.addWidget(self.stop_button)
         self.adjustSize()
 
     def _toggle_pause(self) -> None:
         self._overlay.set_paused(not self._overlay.paused)
+
+    def _submit_instruction(self) -> None:
+        text = self.instruction_edit.text().strip()
+        if not text:
+            return
+        self._overlay.add_instruction(text)
+        self.instruction_edit.clear()
 
     def set_status(self, text: str) -> None:
         self.status.setText(text)
@@ -140,6 +160,7 @@ class AgentOverlay:
     def __init__(self, task: str = "") -> None:
         self.paused = False
         self.stop_requested = False
+        self._instructions: list[str] = []
         self._task = task
         self._canvas = _Canvas()
         self._control = _Control(self)
@@ -197,6 +218,18 @@ class AgentOverlay:
             self._canvas.cursor = None
             self._canvas.update()
 
+    def add_instruction(self, text: str) -> None:
+        text = str(text or "").strip()
+        if not text:
+            return
+        self._instructions.append(text)
+        self.set_paused(True, "Указание принято — нажмите «Продолжить»")
+
+    def take_instructions(self) -> list[str]:
+        items = list(self._instructions)
+        self._instructions.clear()
+        return items
+
     def _stop(self) -> None:
         self.stop_requested = True
         self.paused = False
@@ -210,4 +243,3 @@ class AgentOverlay:
             self._control.close()
         except Exception:
             pass
-
