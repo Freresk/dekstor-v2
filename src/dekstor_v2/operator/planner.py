@@ -1,0 +1,216 @@
+"""Planning helpers for the V3 operator.
+
+The planner receives one user goal and returns one high-level skill call.
+Known V3 skills encapsulate multi-step UI/web work, so a compound request such
+as «найди X и открой первый сайт» needs one model call, not one per click.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+PLAN_ACTIONS = {
+    "browser_search",
+    "web_search_open_first",
+    "browser_open_result",
+    "browser_open_url",
+    "youtube_first_video",
+    "youtube_next_video",
+    "discord_toggle_mic",
+    "discord_toggle_deafen",
+    "tanks_launch_play",
+    "clarify",
+    "chat",
+    "unsupported",
+}
+
+SKILLS_PROMPT = """Доступные навыки (выбери РОВНО один):
+1. web_search_open_first {"query": "...", "engine": "google|yandex"} — найти в поиске и открыть ПЕРВЫЙ органический результат. Используй для «найди в поиске X и открой первый сайт/ссылку».
+2. browser_search {"query": "...", "engine": "google|yandex"} — просто открыть результаты поиска, ничего не нажимая.
+3. browser_open_result {"index": 1..10} — открыть N-й органический результат на УЖЕ открытой странице выдачи. Используй для «открой третью ссылку/второй результат».
+4. browser_open_url {"url": "https://..."} — открыть конкретный URL в управляемом браузере.
+5. youtube_first_video {} — открыть первое видео на главной YouTube.
+6. youtube_next_video {} — нажать «Следующее видео» в уже открытом ролике YouTube.
+7. discord_toggle_mic {"state": "off|on|toggle"} — выключить/включить/переключить микрофон в Discord.
+8. discord_toggle_deafen {"state": "off|on|toggle"} — выключить/включить/переключить наушники (deafen) в Discord.
+9. tanks_launch_play {} — запустить «Мир танков» / Lesta Game Center и нажать кнопку «Играть».
+10. clarify {"question": "..."} — задать уточняющий вопрос, если запрос непонятен или неоднозначен.
+11. chat {"answer": "..."} — коротко ответить, если пользователь просто задал вопрос, а не просил действие.
+12. unsupported {"reason": "..."} — если навыка пока нет или действие опасно/запрещено.
+
+Правила:
+- Отвечай ТОЛЬКО валидным JSON-объектом без markdown и пояснений: {"action": "...", "args": {...}}.
+- Не выдумывай поисковый запрос: бери его из слов пользователя. «доктор дум lordfilm» — это запрос целиком.
+- Если пользователь просит ТОЛЬКО «найди в поиске X» / «загугли X» (без «открой первый сайт/ссылку»), выбирай browser_search — страница выдачи должна остаться открытой, чтобы следующая команда «открой третью ссылку» могла с ней работать. web_search_open_first — только когда пользователь явно просит открыть первый сайт/результат/ссылку.
+- «включи/выключи первое видео» = youtube_first_video; «следующее» = youtube_next_video.
+- «выключи микрофон» = discord_toggle_mic state=off; «включи» = state=on; «переключи» = toggle.
+- «запусти танки и нажми кнопку играть» = tanks_launch_play.
+- Ты не выполняешь выключение/перезагрузку/форматирование и другие системные/опасные действия: для них верни unsupported или clarify.
+- Если задача многошаговая и не покрывается одним навыком — верни unsupported с причиной (не выдумывай недоступные шаги).
+- Контекст: управляемый браузер Chrome с отдельным профилем; он не трогает основной Chrome.
+"""
+
+
+class PlanError(ValueError):
+    pass
+
+
+def build_planner_messages(
+    goal: str,
+    *,
+    context: str = "",
+    history: list[str] | None = None,
+) -> list[dict[str, str]]:
+    system = (
+        "Ты — планировщик ИИ-оператора Dekstor V3. Ты выбираешь один высокоуровневый навык "
+        "для выполнения задачи пользователя.\n\n" + SKILLS_PROMPT
+    )
+    parts = [f"Задача пользователя: {goal.strip()}"]
+    if context.strip():
+        parts.append("Контекст:\n" + context.strip())
+    if history:
+        parts.append("Уже выполненные шаги:\n" + "\n".join(history[-8:]))
+    parts.append('Ответь только JSON: {"action": "...", "args": {...}}')
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": "\n\n".join(parts)},
+    ]
+
+
+def parse_plan(raw: str) -> dict[str, Any]:
+    text = (raw or "").strip()
+    if not text:
+        raise PlanError("Пустой ответ планировщика.")
+    # Strip common code fences / surrounding prose.
+    text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s*```$", "", text)
+    candidates = [text]
+    start = text.find("{")
+    end = text.rfind("}")
+    if start >= 0 and end > start:
+        candidates.append(text[start : end + 1])
+    data: Any = None
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+            break
+        except Exception:
+            continue
+    if not isinstance(data, dict):
+        raise PlanError("Планировщик вернул не JSON-объект.")
+    action = str(data.get("action") or "").strip()
+    if action not in PLAN_ACTIONS:
+        raise PlanError(f"Неизвестное действие планировщика: «{action or 'пусто'}».")
+    args = data.get("args")
+    if not isinstance(args, dict):
+        args = {}
+    return {"action": action, "args": args}
+
+
+_ORDINALS: list[tuple[str, int]] = [
+    (r"перв\w*", 1),
+    (r"втор\w*", 2),
+    (r"трет\w*", 3),
+    (r"четверт\w*", 4),
+    (r"пят\w*", 5),
+    (r"шест\w*", 6),
+    (r"седьм\w*", 7),
+    (r"восьм\w*", 8),
+    (r"девят\w*", 9),
+    (r"десят\w*", 10),
+]
+
+
+def _extract_query(goal: str) -> str:
+    text = goal.strip()
+    text = re.sub(r"^(?:декстер|декстор|dextor|dektor)[,\s]+", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"^(?:пожалуйста[,\s]+)", "", text, flags=re.IGNORECASE)
+    # Cut off a following "и открой ..." instruction (but not the query itself).
+    text = re.split(r"\s+(?:и\s+)?(?:открой|нажми|включи|запусти)\b", text, maxsplit=1, flags=re.IGNORECASE)[0]
+    text = re.sub(r"\s+в\s+(?:интернете|поиске|гугле|яндексе)\b", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"^(?:найди|загугли|поищи|search|найти)\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"^(?:в\s+поиске|в\s+интернете)\s*", "", text, flags=re.IGNORECASE)
+    text = text.strip(" \t\n\r\"'«».,!?")
+    # If the remaining phrase starts with "в поиске" after stripping "найди", fix it.
+    text = re.sub(r"^(?:в\s+поиске|в\s+интернете)\s*", "", text, flags=re.IGNORECASE).strip()
+    return text.strip()
+
+
+def fallback_plan(goal: str) -> dict[str, Any] | None:
+    """Deterministic fallback for canonical V3 skills.
+
+    Used only when the selected AI provider's plan cannot be parsed; it never
+    calls another provider.  No system/unsafe commands are produced here.
+    """
+    text = (goal or "").strip()
+    low = text.casefold().replace("ё", "е")
+    if not low:
+        return None
+    if "танк" in low and any(k in low for k in ("запуст", "открой", "нажми", "играть", "включ")):
+        return {"action": "tanks_launch_play", "args": {}}
+    if ("дискорд" in low or "discord" in low) and ("микрофон" in low or "мик" in low or "mute" in low):
+        state = "toggle"
+        if any(k in low for k in ("выключ", "отключ", "замьють", "замуть", "mute")):
+            state = "off"
+        elif any(k in low for k in ("включ", "unmute")):
+            state = "on"
+        return {"action": "discord_toggle_mic", "args": {"state": state}}
+    if ("дискорд" in low or "discord" in low) and any(k in low for k in ("наушник", "звук", "deafen")):
+        state = "toggle"
+        if any(k in low for k in ("выключ", "отключ")):
+            state = "off"
+        elif any(k in low for k in ("включ",)):
+            state = "on"
+        return {"action": "discord_toggle_deafen", "args": {"state": state}}
+    if "следующ" in low and "видео" in low:
+        return {"action": "youtube_next_video", "args": {}}
+    if any(k in low for k in ("первое видео", "первый ролик", "включи видео")) and not any(
+        k in low for k in ("ссылк", "сайт", "результат", "поиск")
+    ):
+        return {"action": "youtube_first_video", "args": {}}
+    if any(k in low for k in ("найди", "загугли", "поищи", "поиск")) and "открой" in low and (
+        "первый сайт" in low or "первую ссылку" in low or "первый результат" in low
+        or "первую ссылк" in low
+    ):
+        query = _extract_query(text)
+        if query:
+            return {"action": "web_search_open_first", "args": {"query": query}}
+    # "открой третью ссылку / второй результат" on the current results page.
+    for pattern, number in _ORDINALS:
+        if re.search(pattern + r"\s+(?:ссылк|результат|сайт|пункт)", low):
+            return {"action": "browser_open_result", "args": {"index": number}}
+    if any(k in low for k in ("найди", "загугли", "поищи", "поиск")):
+        query = _extract_query(text)
+        if query:
+            return {"action": "browser_search", "args": {"query": query}}
+    return None
+
+
+def action_description(action: str, args: dict[str, Any]) -> str:
+    if action == "browser_search":
+        return f"открыть поиск: {args.get('query', '')}"
+    if action == "web_search_open_first":
+        return f"найти «{args.get('query', '')}» и открыть первый результат"
+    if action == "browser_open_result":
+        return f"открыть результат №{args.get('index', '?')}"
+    if action == "browser_open_url":
+        return f"открыть {args.get('url', '')}"
+    if action == "youtube_first_video":
+        return "открыть первое видео на YouTube"
+    if action == "youtube_next_video":
+        return "включить следующее видео на YouTube"
+    if action == "discord_toggle_mic":
+        return f"переключить микрофон Discord ({args.get('state', 'toggle')})"
+    if action == "discord_toggle_deafen":
+        return f"переключить наушники Discord ({args.get('state', 'toggle')})"
+    if action == "tanks_launch_play":
+        return "запустить «Мир танков» и нажать «Играть»"
+    if action == "clarify":
+        return f"уточнить: {args.get('question', '')}"
+    if action == "chat":
+        return f"ответить: {args.get('answer', '')}"
+    if action == "unsupported":
+        return f"не поддерживается: {args.get('reason', '')}"
+    return action

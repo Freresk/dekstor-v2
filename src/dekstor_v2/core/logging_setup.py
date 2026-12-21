@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 
-from ..constants import logs_dir
+from ..constants import APP_NAME, logs_dir
 
 
 class _InterceptHandler(logging.Handler):
@@ -51,4 +51,4 @@ def setup_logging(level: str = "INFO") -> None:
     logging.basicConfig(handlers=[_InterceptHandler()], level=level, force=True)
     for name in ("httpx", "httpcore", "apscheduler", "urllib3"):
         logging.getLogger(name).setLevel(logging.WARNING)
-    logger.info("Dekstor V2 logging started: {}", directory / "dekstor.log")
+    logger.info("{} logging started: {}", APP_NAME, directory / "dekstor.log")

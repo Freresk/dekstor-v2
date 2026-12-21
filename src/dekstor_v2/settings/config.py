@@ -197,6 +197,30 @@ class RemoteConfig(_Section):
     confirm_dangerous: bool = True
 
 
+class OperatorConfig(_Section):
+    """Dekstor V3 experimental AI operator settings.
+
+    provider controls the single model that owns the whole operator loop.
+    Pure deepseek/local modes never silently call the other provider.
+    """
+
+    enabled: bool = True
+    provider: Literal["deepseek", "local", "hybrid"] = "deepseek"
+    mode: Literal["manage", "recommend"] = "manage"
+    web_engine: Literal["google", "yandex"] = "google"
+    max_steps: int = Field(default=6, ge=1, le=16)
+    max_seconds: float = Field(default=90.0, ge=10.0, le=300.0)
+    browser_profile: str = ""
+    discord_mute_hotkey: str = "ctrl+shift+m"
+    discord_deafen_hotkey: str = "ctrl+shift+d"
+    tanks_app_names: list[str] = Field(
+        default_factory=lambda: ["мир танков", "танки", "lesta game center", "tanki"]
+    )
+    tanks_play_labels: list[str] = Field(
+        default_factory=lambda: ["играть", "в бой", "play", "запустить"]
+    )
+
+
 class PrivacyConfig(_Section):
     store_chat_history: bool = True
     store_action_logs: bool = True
@@ -220,6 +244,7 @@ class AppConfig(BaseModel):
     integrations: IntegrationsConfig = Field(default_factory=IntegrationsConfig)
     connectors: ConnectorsConfig = Field(default_factory=ConnectorsConfig)
     remote: RemoteConfig = Field(default_factory=RemoteConfig)
+    operator: OperatorConfig = Field(default_factory=OperatorConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     advanced: AdvancedConfig = Field(default_factory=AdvancedConfig)
 

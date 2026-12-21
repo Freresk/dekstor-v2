@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..constants import APP_NAME
 from ..core.models import AppState
 from ..settings.config import AppConfig
 from .chat_page import ChatPage
@@ -69,7 +70,7 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self._current_page = "chat"
         self._fade_animation: QPropertyAnimation | None = None
-        self.setWindowTitle("Dekstor V2")
+        self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon("idle"))
         self.resize(1280, 820)
         self.setMinimumSize(1020, 660)

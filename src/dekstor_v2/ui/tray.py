@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
+from ..constants import APP_NAME
 from ..core.models import AppState
 from .icons import tray_icon
 
@@ -20,7 +21,7 @@ class TrayIcon(QSystemTrayIcon):
 
     def __init__(self, parent=None) -> None:
         super().__init__(tray_icon("idle"), parent)
-        self.setToolTip("Dekstor V2 — готов")
+        self.setToolTip(f"{APP_NAME} — готов")
         self.menu = QMenu()
         self.open_action = self.menu.addAction("Открыть Dekstor")
         self.open_action.triggered.connect(self.show_requested.emit)
@@ -56,7 +57,7 @@ class TrayIcon(QSystemTrayIcon):
             AppState.SPEAKING.value: "говорю",
             AppState.ERROR.value: "ошибка",
         }
-        self.setToolTip(f"Dekstor V2 — {labels.get(state, state)}")
+        self.setToolTip(f"{APP_NAME} — {labels.get(state, state)}")
 
     def set_microphone(self, enabled: bool) -> None:
         self.mic_action.blockSignals(True)

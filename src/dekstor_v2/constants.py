@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from . import __version__
 
-APP_NAME = "Dekstor V2"
-APP_SHORT_NAME = "Dekstor"
-APP_ID = "DekstorV2"
+APP_NAME = "Dekstor V3 Test"
+APP_SHORT_NAME = "Dekstor V3"
+APP_ID = "DekstorV3Test"
 VERSION = __version__
 ORGANIZATION = "Dekstor"
-MUTEX_NAME = r"Local\DekstorV2.SingleInstance.v2"
-KEYRING_SERVICE = "DekstorV2"
+MUTEX_NAME = r"Local\DekstorV3Test.SingleInstance"
+KEYRING_SERVICE = "DekstorV3Test"
 KEYRING_API_KEY = "deepseek-api-key"
 KEYRING_REMOTE_VK_TOKEN = "remote-vk-token"
 DEFAULT_API_BASE = "https://api.deepseek.com"
@@ -30,11 +31,29 @@ def _env_path(name: str) -> Path | None:
     return Path(value).expanduser().resolve() if value else None
 
 
+def _portable_data_dir() -> Path | None:
+    """V3 Test alpha: a portable.flag beside the frozen exe keeps data inside
+    the test installation folder, isolated from both 2.13.0 and the user's
+    normal AppData.  Source runs are unaffected (no frozen exe)."""
+    if not getattr(sys, "frozen", False):
+        return None
+    try:
+        exe_dir = Path(sys.executable).resolve().parent
+    except OSError:
+        return None
+    if (exe_dir / "portable.flag").is_file():
+        return exe_dir / "data"
+    return None
+
+
 def data_dir() -> Path:
     """Return the writable per-user data directory (%APPDATA%\\DekstorV2)."""
     override = _env_path("DEKSTOR_DATA_DIR")
     if override is not None:
         return override
+    portable = _portable_data_dir()
+    if portable is not None:
+        return portable
     base = os.environ.get("APPDATA")
     if base:
         return Path(base) / APP_ID
@@ -45,6 +64,8 @@ def logs_dir() -> Path:
     override = _env_path("DEKSTOR_LOG_DIR")
     if override is not None:
         return override
+    if _portable_data_dir() is not None:
+        return data_dir() / "logs"
     base = os.environ.get("LOCALAPPDATA")
     if base:
         return Path(base) / APP_ID / "logs"
@@ -67,6 +88,8 @@ def cache_dir() -> Path:
     override = _env_path("DEKSTOR_CACHE_DIR")
     if override is not None:
         return override
+    if _portable_data_dir() is not None:
+        return data_dir() / "cache"
     if os.environ.get("DEKSTOR_DATA_DIR"):
         return data_dir() / "cache"
     base = os.environ.get("LOCALAPPDATA")
@@ -77,10 +100,12 @@ def pictures_dir() -> Path:
     override = _env_path("DEKSTOR_PICTURES_DIR")
     if override is not None:
         return override
+    if _portable_data_dir() is not None:
+        return data_dir() / "screenshots"
     if os.environ.get("DEKSTOR_DATA_DIR"):
         return data_dir() / "screenshots"
     base = os.environ.get("USERPROFILE")
-    return (Path(base) / "Pictures" / "Dekstor") if base else data_dir() / "screenshots"
+    return (Path(base) / "Pictures" / "DekstorV3Test") if base else data_dir() / "screenshots"
 
 
 def ensure_runtime_dirs() -> None:

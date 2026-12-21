@@ -9,7 +9,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VALUE_NAME = "DekstorV2"
+VALUE_NAME = "DekstorV3Test"
 
 
 def _launch_command() -> str:

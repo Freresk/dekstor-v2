@@ -1,0 +1,362 @@
+"""V3 AI operator: one selected provider -> one high-level skill -> verification."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from ..constants import cache_dir
+from ..integrations.system.automation import UIAutomationService
+from .browser import BrowserController, BrowserError
+from .planner import (
+    PlanError,
+    action_description,
+    build_planner_messages,
+    fallback_plan,
+    parse_plan,
+)
+from .policy import PolicyDecision, evaluate_operator_action
+from .profiles import AppProfiles, ProfileError
+
+log = logging.getLogger(__name__)
+
+ConfirmCallback = Callable[[str, str], Awaitable[bool]]
+
+
+@dataclass(slots=True)
+class OperatorResult:
+    success: bool
+    message: str
+    steps: list[str] = field(default_factory=list)
+    planner: str = ""
+    action: str = ""
+    details: dict[str, Any] = field(default_factory=dict)
+    latency_ms: int = 0
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "success": self.success,
+            "message": self.message,
+            "steps": list(self.steps),
+            "planner": self.planner,
+            "action": self.action,
+            "latency_ms": self.latency_ms,
+            "details": self.details,
+        }
+
+
+def _active_window_title() -> str:
+    try:
+        import win32gui
+
+        hwnd = win32gui.GetForegroundWindow()
+        return str(win32gui.GetWindowText(hwnd) or "") if hwnd else ""
+    except Exception:
+        return ""
+
+
+class V3Operator:
+    """Single-brain operator for the experimental V3 build.
+
+    Provider ``deepseek`` uses only DeepSeek for planning; ``local`` uses only
+    Ollama.  ``hybrid`` is an explicit mode (DeepSeek plans; local vision may be
+    used by future skills) and is not a hidden fallback.  Deterministic skill
+    fallback is used only when the selected provider returns an unparseable
+    plan, never when it is unavailable.
+    """
+
+    def __init__(
+        self,
+        *,
+        config_provider: Callable[[], Any],
+        deepseek: Any,
+        ollama: Any,
+        vision: Any | None = None,
+        automation: UIAutomationService | None = None,
+        browser: BrowserController | None = None,
+    ) -> None:
+        self._config = config_provider
+        self.deepseek = deepseek
+        self.ollama = ollama
+        self.vision = vision
+        self.automation = automation or UIAutomationService()
+        self._browser = browser
+        self._profiles: AppProfiles | None = None
+        self._closed = False
+
+    # --------------------------------------------------------------- helpers
+    def _operator_config(self) -> Any:
+        return self._config().operator
+
+    def _planner_name(self, provider: str) -> str:
+        return "v3:" + ("ollama" if provider == "local" else provider)
+
+    def _get_browser(self) -> BrowserController:
+        if self._browser is None:
+            op = self._operator_config()
+            profile = (getattr(op, "browser_profile", "") or "").strip()
+            profile_dir = Path(profile).expanduser() if profile else cache_dir() / "browser-profile"
+            self._browser = BrowserController(profile_dir, engine=getattr(op, "web_engine", "google"))
+        else:
+            self._browser.engine = getattr(self._operator_config(), "web_engine", self._browser.engine)
+        return self._browser
+
+    def _get_profiles(self) -> AppProfiles:
+        if self._profiles is None:
+            self._profiles = AppProfiles(automation=self.automation, vision=self.vision)
+        return self._profiles
+
+    def _context(self, target: str = "") -> str:
+        op = self._operator_config()
+        lines = [
+            f"Активное окно: «{_active_window_title() or 'не определено'}»",
+            f"Целевое окно пользователя: «{target or 'не определено'}»",
+            f"Режим оператора: {getattr(op, 'mode', 'manage')}",
+        ]
+        return "\n".join(lines)
+
+    async def _plan_with_provider(
+        self, goal: str, *, target: str = ""
+    ) -> tuple[dict[str, Any], str, bool]:
+        op = self._operator_config()
+        provider = str(getattr(op, "provider", "deepseek") or "deepseek").casefold()
+        if provider not in {"deepseek", "local", "hybrid"}:
+            provider = "deepseek"
+        messages = build_planner_messages(goal, context=self._context(target))
+        if provider == "local":
+            model = str(getattr(self._config().ai, "ollama_model", "") or "ornith:9b")
+            raw = await self.ollama.complete(messages, model=model, max_tokens=500)
+            planner = "v3:ollama"
+        else:
+            # DeepSeek-only and the planning part of explicit hybrid use DeepSeek.
+            model = str(getattr(self._config().ai, "model", "") or "deepseek-chat")
+            raw = await self.deepseek.complete(messages, model=model, max_tokens=600)
+            planner = "v3:deepseek" if provider == "deepseek" else "v3:hybrid:deepseek"
+        try:
+            plan = parse_plan(raw)
+            return plan, planner, False
+        except PlanError as exc:
+            log.warning("V3 planner returned unusable plan (%s): %s", planner, exc)
+            fallback = fallback_plan(goal)
+            if fallback:
+                return fallback, planner + ":fallback", True
+            raise PlanError(
+                f"Планировщик {planner} вернул непригодный план ({exc})."
+            ) from exc
+
+    async def _execute(
+        self,
+        action: str,
+        args: dict[str, Any],
+        *,
+        confirm: ConfirmCallback | None = None,
+    ) -> tuple[bool, str, dict[str, Any], str]:
+        """Return (success, message, details, step label)."""
+        op = self._operator_config()
+        engine = str(getattr(op, "web_engine", "google") or "google")
+        if action == "browser_search":
+            query = str(args.get("query") or "").strip()
+            found = await self._get_browser().search(query, str(args.get("engine") or engine))
+            count = int(found.get("results_count") or 0)
+            message = (
+                f"Поиск: «{query}». Найдено результатов: {count}. "
+                "Управляемый браузер открыт на странице выдачи."
+            )
+            details = {"query": query, "url": found.get("url", ""), "results_count": count}
+            return True, message, details, "browser.search"
+        if action == "web_search_open_first":
+            query = str(args.get("query") or "").strip()
+            found = await self._get_browser().search_open_first(query, str(args.get("engine") or engine))
+            message = (
+                f"Нашёл и открыл первый результат: «{found.get('result_title') or found.get('title')}» — "
+                f"{found.get('url')}"
+            )
+            return True, message, dict(found), "browser.search_open_first"
+        if action == "browser_open_result":
+            index = int(args.get("index") or 1)
+            found = await self._get_browser().open_result(index, str(args.get("engine") or engine))
+            message = f"Открыл результат №{index}: «{found.get('result_title') or found.get('title')}» — {found.get('url')}"
+            return True, message, dict(found), f"browser.open_result[{index}]"
+        if action == "browser_open_url":
+            url = str(args.get("url") or "").strip()
+            if not url:
+                raise BrowserError("Не указан URL.")
+            if not url.casefold().startswith(("http://", "https://")):
+                url = "https://" + url
+            browser = self._get_browser()
+            await browser.navigate(url)
+            info = await browser._page_info()
+            if not info.get("href"):
+                raise BrowserError("Браузер не подтвердил открытие URL.")
+            return (
+                True,
+                f"Открыл в управляемом браузере: «{info.get('title') or url}» — {info.get('href')}",
+                dict(info),
+                "browser.open_url",
+            )
+        if action == "youtube_first_video":
+            found = await self._get_browser().youtube_first_video()
+            message = f"Открыл первое видео на YouTube: «{found.get('video_title') or found.get('title')}» — {found.get('url')}"
+            return True, message, dict(found), "youtube.first_video"
+        if action == "youtube_next_video":
+            found = await self._get_browser().youtube_next_video()
+            message = f"Включил следующее видео: «{found.get('title') or ''}» — {found.get('url')}"
+            return True, message, dict(found), "youtube.next_video"
+        if action == "discord_toggle_mic":
+            state = str(args.get("state") or "toggle").casefold()
+            if state not in {"on", "off", "toggle"}:
+                state = "toggle"
+            hotkey = str(getattr(op, "discord_mute_hotkey", "ctrl+shift+m") or "ctrl+shift+m")
+            found = await self._get_profiles().discord_toggle_mic(hotkey=hotkey, state=state)
+            return True, str(found.get("message") or "Discord: микрофон переключён."), dict(found), "discord.toggle_mic"
+        if action == "discord_toggle_deafen":
+            state = str(args.get("state") or "toggle").casefold()
+            if state not in {"on", "off", "toggle"}:
+                state = "toggle"
+            hotkey = str(getattr(op, "discord_deafen_hotkey", "ctrl+shift+d") or "ctrl+shift+d")
+            found = await self._get_profiles().discord_toggle_deafen(hotkey=hotkey, state=state)
+            return True, str(found.get("message") or "Discord: наушники переключены."), dict(found), "discord.toggle_deafen"
+        if action == "tanks_launch_play":
+            found = await self._get_profiles().tanks_launch_play(
+                app_names=list(getattr(op, "tanks_app_names", []) or []),
+                play_labels=list(getattr(op, "tanks_play_labels", []) or []),
+                confirm=confirm,
+            )
+            return True, str(found.get("message") or "Танки: запуск."), dict(found), "tanks.launch_play"
+        raise RuntimeError(f"Навык «{action}» не реализован в alpha.")
+
+    # ------------------------------------------------------------------ run
+    async def run(
+        self,
+        goal: str,
+        *,
+        target: str = "",
+        source: str = "voice_command",
+        confirm: ConfirmCallback | None = None,
+    ) -> OperatorResult:
+        started = time.perf_counter()
+        text = (goal or "").strip()
+        op = self._operator_config()
+        mode = str(getattr(op, "mode", "manage") or "manage")
+        result = OperatorResult(success=False, message="")
+        if not text:
+            result.message = "Пустая задача для ИИ-оператора."
+            return result
+        try:
+            plan, planner, used_fallback = await self._plan_with_provider(text, target=target)
+            result.planner = planner
+            action = str(plan.get("action") or "")
+            args = dict(plan.get("args") or {})
+            # Safety/state correction: a bare "найди в поиске X" must leave
+            # the results page open for a follow-up "открой третью ссылку".
+            if action == "web_search_open_first":
+                low = text.casefold().replace("ё", "е")
+                wants_open = any(k in low for k in ("открой", "перейди", "нажми", "зайди", "открыть"))
+                if not wants_open:
+                    action = "browser_search"
+                    plan["action"] = action
+            result.action = action
+            result.steps.append("plan:" + (action or "?"))
+            if used_fallback:
+                result.steps.insert(0, "fallback:deterministic")
+            if action in {"clarify", "chat"}:
+                answer = str(args.get("question") or args.get("answer") or "").strip()
+                result.success = bool(answer)
+                result.message = answer or "Не удалось сформировать уточнение."
+                result.steps.append("reply")
+                return result
+            if action == "unsupported":
+                reason = str(args.get("reason") or "Это действие пока не поддерживается ИИ-оператором V3.").strip()
+                result.success = False
+                result.message = reason
+                result.steps.append("unsupported")
+                return result
+
+            decision: PolicyDecision = evaluate_operator_action(action, mode=mode)
+            if not decision.allowed:
+                if decision.recommendation_only:
+                    result.success = True
+                    result.message = (
+                        "Рекомендация (режим «Только рекомендации»): "
+                        + action_description(action, args)
+                        + ". Действие не выполнялось."
+                    )
+                    result.steps.append("policy:recommend")
+                else:
+                    result.success = False
+                    result.message = decision.reason or "Действие запрещено политикой безопасности."
+                    result.steps.append("policy:deny")
+                return result
+            if decision.needs_confirmation:
+                if confirm is None:
+                    result.success = False
+                    result.message = "Требуется подтверждение пользователя, но подтверждение недоступно."
+                    result.steps.append("policy:confirm-unavailable")
+                    return result
+                approved = await confirm(
+                    "Подтвердите действие ИИ-оператора",
+                    action_description(action, args) + "?",
+                )
+                if not approved:
+                    result.success = False
+                    result.message = "Действие отменено пользователем."
+                    result.steps.append("policy:cancelled")
+                    return result
+                result.steps.append("policy:confirmed")
+            log.info("V3 operator action=%s args=%s provider=%s source=%s", action, args, planner, source)
+            success, message, details, step = await self._execute(action, args, confirm=confirm)
+            result.success = success
+            result.message = message
+            result.details = details
+            result.steps.append(step)
+            return result
+        except PlanError as exc:
+            result.success = False
+            result.message = str(exc)
+            result.steps.append("planner:error")
+            return result
+        except (BrowserError, ProfileError) as exc:
+            result.success = False
+            result.message = str(exc)
+            result.steps.append("skill:failed")
+            return result
+        except Exception as exc:
+            log.exception("V3 operator failed")
+            result.success = False
+            result.message = f"Ошибка ИИ-оператора: {exc}"
+            result.steps.append("error")
+            return result
+        finally:
+            result.latency_ms = int((time.perf_counter() - started) * 1000)
+            log.info(
+                "V3 operator result: success=%s action=%s planner=%s latency_ms=%s message=%r",
+                result.success, result.action, result.planner, result.latency_ms, result.message[:300],
+            )
+
+    def close_sync(self) -> None:
+        """Stop the managed browser without waiting for an event loop.
+
+        Called from the Qt shutdown path so the dedicated Chrome process cannot
+        survive as an orphan holding a loopback DevTools port.
+        """
+        self._closed = True
+        browser = self._browser
+        self._browser = None
+        if browser is not None:
+            try:
+                browser._terminate_process()
+            except Exception:
+                log.debug("V3 browser terminate failed", exc_info=True)
+
+    async def close(self) -> None:
+        self._closed = True
+        if self._browser is not None:
+            try:
+                await self._browser.close()
+            except Exception:
+                log.debug("V3 browser close failed", exc_info=True)
+            self._browser = None

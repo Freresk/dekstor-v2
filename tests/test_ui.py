@@ -259,7 +259,7 @@ def test_action_editor_and_settings_dialog(qtbot, tmp_path):
         store=store,
     )
     qtbot.addWidget(settings)
-    assert settings.stack.count() == 12
+    assert settings.stack.count() == 13
     assert settings.ai_model.count() == 3
     settings._set_custom_phrases({"привет": "C:/sounds/hello.wav"})
     assert settings._custom_phrases() == {"привет": "C:/sounds/hello.wav"}

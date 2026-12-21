@@ -19,7 +19,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 
-from ..constants import KEYRING_REMOTE_VK_TOKEN, data_dir, logs_dir
+from ..constants import APP_NAME, KEYRING_REMOTE_VK_TOKEN, data_dir, logs_dir
 from ..core.actions import ActionContext
 from ..core.command_plan import (
     CommandPlan,
@@ -29,13 +29,16 @@ from ..core.command_plan import (
     is_desktop_title,
     parse_plan,
 )
-from ..core.models import AppState, ChatMessage, ExecutionResult, RouteKind, RouteResult
+from ..core.models import AppState, ChatMessage, ExecutionResult, RouteKind, RouteResult, TriggerType
 from ..integrations.ai_chat import AIConfigurationError, AIRequestCancelled, AIRequestError
 from ..integrations.remote import RemoteCommand, RemoteReply, VKRemoteService
 from ..integrations.system.computer_control import ComputerControlService, tool_definitions
 from ..integrations.system.screen import ScreenCaptureService
 from ..integrations.system.vision import VisionOperatorService
+from ..nlp.normalizer import phrase_matches, split_triggers, strip_wake_word
 from ..nlp.parser import match_builtin
+from ..operator.agent import V3Operator
+from ..operator.router import operator_hint, should_use_operator
 from ..voice.tts import safe_speech_text
 from ..voice.worker import WakeWordWorker
 
@@ -109,6 +112,13 @@ class AppController(QObject):
         self.vision_operator = VisionOperatorService(
             lambda: self.config,
             getattr(getattr(ctx, "ai", None), "ollama", None),
+        )
+        ai_service = getattr(ctx, "ai", None)
+        self.v3_operator = V3Operator(
+            config_provider=lambda: self.config,
+            deepseek=getattr(ai_service, "client", None),
+            ollama=getattr(ai_service, "ollama", None),
+            vision=self.vision_operator,
         )
         self.computer_control = ComputerControlService(self.vision_operator)
         self.connectors = getattr(ctx, "connectors", None)
@@ -204,7 +214,7 @@ class AppController(QObject):
             self.window.show_and_raise()
             log.debug("Main window shown")
         elif self.tray is not None and self.config.general.show_tray_notifications:
-            QTimer.singleShot(800, lambda: self.tray.notify("Dekstor V2", "Dekstor запущен в трее."))
+            QTimer.singleShot(800, lambda: self.tray.notify(APP_NAME, "Dekstor запущен в трее."))
         if self.config.voice.wake_word_enabled:
             QTimer.singleShot(1300, lambda: self.set_microphone(True, quiet=True))
         if getattr(self.config.connectors, "digest_on_start", False):
@@ -274,6 +284,19 @@ class AppController(QObject):
                 return
             target = self._resolve_target_window()
             self._command_target_window = target
+            # V3 test shortcut: a typed message starting with "!" or a clear
+            # V3 command hint is routed to the operator even from the chat box.
+            stripped = text.strip()
+            if stripped.startswith("!") and len(stripped) > 1:
+                await self._process_command_text(stripped[1:].strip(), source="v3_command")
+                return
+            try:
+                cleaned, _ = strip_wake_word(text, self.config.voice.wake_words)
+            except Exception:
+                cleaned = text
+            if operator_hint(cleaned) and self._should_use_v3_operator(text):
+                if await self._maybe_run_v3_operator(text, "text", target):
+                    return
             route = await self.ctx.router.route_text(text, source=source, target_window=target)
             if route.result is not None:
                 self._record_local_trace(route, text, source, target)
@@ -1407,12 +1430,106 @@ class AppController(QObject):
             self.window.chat_page.clear_upload_status()
             QTimer.singleShot(0, self._flush_deferred_confirmations)
 
+    # ------------------------------------------------------------------
+    # Dekstor V3 AI operator routing
+    # ------------------------------------------------------------------
+    def _has_user_trigger(self, cleaned: str) -> bool:
+        """User commands/scenarios keep priority over the V3 operator."""
+        try:
+            router = self.ctx.router
+            for command in router.store.commands.list(enabled_only=True):
+                if command.trigger_type != TriggerType.PHRASE:
+                    continue
+                if any(phrase_matches(cleaned, phrase) for phrase in split_triggers(command.trigger_value)):
+                    return True
+            for scenario in router.store.scenarios.list(enabled_only=True):
+                if scenario.trigger.type != TriggerType.PHRASE:
+                    continue
+                if any(phrase_matches(cleaned, phrase) for phrase in split_triggers(scenario.trigger.value)):
+                    return True
+        except Exception:
+            log.debug("V3 user-trigger check failed", exc_info=True)
+        return False
+
+    def _should_use_v3_operator(self, text: str) -> bool:
+        """Return True when the V3 operator owns this request."""
+        operator = getattr(self.config, "operator", None)
+        if operator is None or not getattr(operator, "enabled", False):
+            return False
+        try:
+            cleaned, _ = strip_wake_word(text, self.config.voice.wake_words)
+        except Exception:
+            cleaned = text
+        cleaned = (cleaned or "").strip()
+        if not cleaned:
+            return False
+        if self._has_user_trigger(cleaned):
+            return False
+        try:
+            intent = match_builtin(
+                cleaned,
+                self.ctx.router.app_aliases(),
+                self.ctx.router.site_aliases(),
+                voice_command=True,
+            )
+        except Exception:
+            log.debug("V3 intent pre-check failed", exc_info=True)
+            intent = None
+        return should_use_operator(cleaned, intent)
+
+    async def _maybe_run_v3_operator(self, text: str, source: str, target: str) -> bool:
+        """Run the V3 operator when it owns the command; True means handled."""
+        if not self._should_use_v3_operator(text):
+            return False
+        try:
+            cleaned, _ = strip_wake_word(text, self.config.voice.wake_words)
+        except Exception:
+            cleaned = text
+        cleaned = (cleaned or "").strip()
+        if not cleaned:
+            return False
+        log.info("V3 operator request: %r (source=%s)", cleaned, source)
+        result = await self.v3_operator.run(
+            cleaned,
+            target=target,
+            source=source,
+            confirm=self._confirm_async,
+        )
+        execution = (
+            ExecutionResult.ok(result.message, **result.details)
+            if result.success
+            else ExecutionResult.fail(result.message)
+        )
+        route = RouteResult(
+            kind=RouteKind.BUILTIN,
+            text=cleaned,
+            command_name="ИИ-оператор V3",
+            result=execution,
+        )
+        self._append_trace(
+            CommandTrace.now(
+                cleaned,
+                source,
+                target=target,
+                planner=result.planner or "v3",
+                trigger="v3_operator",
+                outcome=result.message,
+                success=result.success,
+                steps=list(result.steps),
+                error="" if result.success else result.message,
+            )
+        )
+        self._present_result(route, to_chat=True)
+        return True
+
     async def _process_command_text(self, text: str, source: str = "voice_command") -> None:
         self._command_processing = True
         try:
             target = self._resolve_target_window()
             self._command_target_window = target
             log.info("Command target window: %r (source=%s)", target, source)
+            if await self._maybe_run_v3_operator(text, source, target):
+                return
             route = await self.ctx.router.route_text(text, source=source, target_window=target)
             log.info("Command route: text=%r kind=%s name=%r", text, route.kind, route.command_name)
             if route.result is not None:
@@ -1766,7 +1883,7 @@ class AppController(QObject):
     def _on_hidden_to_tray(self) -> None:
         if self.tray is not None and self.config.general.show_tray_notifications and not self._tray_notified:
             self._tray_notified = True
-            self.tray.notify("Dekstor V2", "Свернулся в трей. Двойной клик — открыть.")
+            self.tray.notify(APP_NAME, "Свернулся в трей. Двойной клик — открыть.")
             QTimer.singleShot(5000, lambda: setattr(self, "_tray_notified", False))
 
     def _on_audio_finished(self) -> None:
@@ -1822,6 +1939,10 @@ class AppController(QObject):
             pass
         try:
             self.ctx.hotkeys.unregister()
+        except Exception:
+            pass
+        try:
+            self.v3_operator.close_sync()
         except Exception:
             pass
         if self._wake_worker is not None:

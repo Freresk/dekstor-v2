@@ -195,6 +195,7 @@ class SettingsDialog(QDialog):
         self._build_quick_actions()
         self._build_voice()
         self._build_ai()
+        self._build_operator()
         self._build_remote()
         self._build_connections()
         self._build_commands_section()
@@ -1200,6 +1201,41 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------------
     # Commands / scenarios shortcuts
     # ------------------------------------------------------------------
+    def _build_operator(self) -> None:
+        page, layout = _section(
+            "ИИ-оператор V3 (тест)",
+            "Экспериментальный оператор: один выбранный провайдер ведёт задачу целиком. "
+            "В чистых режимах второй ИИ не вызывается. Опасные и системные команды "
+            "ИИ не выполняет — только предлагает; выключение/перезагрузка остаются "
+            "отдельными системными командами с подтверждением.",
+        )
+        form = QFormLayout()
+        form.setSpacing(10)
+        self.operator_enabled_check = QCheckBox("Включить ИИ-оператора V3")
+        form.addRow("", self.operator_enabled_check)
+        self.operator_provider_combo = QComboBox()
+        self.operator_provider_combo.addItem("DeepSeek — облако (максимум качества)", "deepseek")
+        self.operator_provider_combo.addItem("Локальная модель — Ollama (приватность, офлайн)", "local")
+        self.operator_provider_combo.addItem("Гибрид — DeepSeek-план + локальное зрение", "hybrid")
+        form.addRow("Кто управляет:", self.operator_provider_combo)
+        self.operator_mode_combo = QComboBox()
+        self.operator_mode_combo.addItem("Умное управление (безопасные действия выполняются)", "manage")
+        self.operator_mode_combo.addItem("Только рекомендации (ИИ ничего не нажимает)", "recommend")
+        form.addRow("Режим:", self.operator_mode_combo)
+        self.operator_engine_combo = QComboBox()
+        self.operator_engine_combo.addItem("Google", "google")
+        self.operator_engine_combo.addItem("Яндекс", "yandex")
+        form.addRow("Поиск в управляемом браузере:", self.operator_engine_combo)
+        self.operator_browser_engine_hint = QLabel(
+            "Веб-задачи идут в отдельном Chrome-профиле «Dekstor V3» (не в основном Chrome). "
+            "Discord: микрофон/наушники — горячие клавиши профиля. «Танки»: ярлык → кнопка «Играть»."
+        )
+        self.operator_browser_engine_hint.setObjectName("Muted")
+        self.operator_browser_engine_hint.setWordWrap(True)
+        form.addRow("", self.operator_browser_engine_hint)
+        layout.addLayout(form)
+        self._add_page("ИИ-оператор V3", _scrollable(page))
+
     def _build_remote(self) -> None:
         page, layout = _section(
             "Удалённое управление (VK)",
@@ -2247,6 +2283,20 @@ class SettingsDialog(QDialog):
             else "Сводка ещё не собиралась."
         )
 
+        operator = getattr(config, "operator", None)
+        if operator is not None:
+            self.operator_enabled_check.setChecked(bool(getattr(operator, "enabled", True)))
+            provider_index = self.operator_provider_combo.findData(
+                getattr(operator, "provider", "deepseek")
+            )
+            self.operator_provider_combo.setCurrentIndex(max(0, provider_index))
+            mode_index = self.operator_mode_combo.findData(getattr(operator, "mode", "manage"))
+            self.operator_mode_combo.setCurrentIndex(max(0, mode_index))
+            engine_index = self.operator_engine_combo.findData(
+                getattr(operator, "web_engine", "google")
+            )
+            self.operator_engine_combo.setCurrentIndex(max(0, engine_index))
+
         remote = config.remote
         self.remote_enabled_check.setChecked(remote.enabled)
         self.remote_vk_community_id.setText(str(remote.vk_community_id or ""))
@@ -2368,6 +2418,12 @@ class SettingsDialog(QDialog):
                 "steam_deals_limit": self.steam_deals_limit.value(),
                 "digest_on_start": self.digest_on_start_check.isChecked(),
                 "last_digest_date": self._last_digest_date,
+            },
+            "operator": {
+                "enabled": self.operator_enabled_check.isChecked(),
+                "provider": self.operator_provider_combo.currentData() or "deepseek",
+                "mode": self.operator_mode_combo.currentData() or "manage",
+                "web_engine": self.operator_engine_combo.currentData() or "google",
             },
             "remote": {
                 "enabled": self.remote_enabled_check.isChecked(),

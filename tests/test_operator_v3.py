@@ -1,0 +1,219 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+from dekstor_v2.operator.agent import V3Operator
+from dekstor_v2.operator.planner import (
+    PlanError,
+    build_planner_messages,
+    fallback_plan,
+    parse_plan,
+)
+from dekstor_v2.operator.policy import ActionClass, evaluate_operator_action
+from dekstor_v2.operator.router import operator_hint, should_use_operator
+
+
+class Intent:
+    def __init__(self, name):
+        self.name = name
+
+
+def _config(provider="deepseek", mode="manage", engine="google"):
+    return SimpleNamespace(
+        operator=SimpleNamespace(
+            enabled=True,
+            provider=provider,
+            mode=mode,
+            web_engine=engine,
+            max_steps=6,
+            max_seconds=90.0,
+            browser_profile="",
+            discord_mute_hotkey="ctrl+shift+m",
+            discord_deafen_hotkey="ctrl+shift+d",
+            tanks_app_names=["мир танков", "танки", "lesta game center", "tanki"],
+            tanks_play_labels=["играть", "в бой", "play", "запустить"],
+        ),
+        ai=SimpleNamespace(model="deepseek-chat", ollama_model="ornith:9b"),
+    )
+
+
+def test_policy_classes_and_matrix():
+    assert evaluate_operator_action("web_search_open_first").allowed
+    assert evaluate_operator_action("web_search_open_first").action_class == ActionClass.REVERSIBLE
+    assert not evaluate_operator_action("web_search_open_first", mode="recommend").allowed
+    assert evaluate_operator_action("web_search_open_first", mode="recommend").recommendation_only
+    for bad in ("shutdown", "restart", "shell", "format", "registry", "unknown"):
+        decision = evaluate_operator_action(bad)
+        assert not decision.allowed, bad
+    confirm = evaluate_operator_action("send_message")
+    assert confirm.allowed and confirm.needs_confirmation
+
+
+def test_planner_fallback_reference_phrases():
+    case = fallback_plan("Декстер, найди в поиске доктор дум lordfilm и открой первый сайт")
+    assert case == {"action": "web_search_open_first", "args": {"query": "доктор дум lordfilm"}}
+    search = fallback_plan("найди в поиске доктор дум lordfilm")
+    assert search == {"action": "browser_search", "args": {"query": "доктор дум lordfilm"}}
+    third = fallback_plan("открой третью ссылку")
+    assert third == {"action": "browser_open_result", "args": {"index": 3}}
+    mic = fallback_plan("выключи микрофон в дискорде")
+    assert mic == {"action": "discord_toggle_mic", "args": {"state": "off"}}
+    tanks = fallback_plan("запусти танки и нажми кнопку играть")
+    assert tanks == {"action": "tanks_launch_play", "args": {}}
+    yt = fallback_plan("включи первое видео")
+    assert yt == {"action": "youtube_first_video", "args": {}}
+    assert fallback_plan("выключи компьютер") is None
+
+
+def test_parse_plan_requires_json_and_known_action():
+    assert parse_plan('```json\n{"action":"clarify","args":{"question":"Что открыть?"}}\n```')["action"] == "clarify"
+    for raw in ("это не JSON", '{"action":"shutdown"}', '{"action":"unknown"}', ""):
+        try:
+            parse_plan(raw)
+        except PlanError:
+            pass
+        else:
+            raise AssertionError(f"PlanError expected for {raw!r}")
+    messages = build_planner_messages("цель", context="окно")
+    assert "web_search_open_first" in messages[0]["content"]
+
+
+def test_router_keeps_fast_universal_and_sends_tasks_to_operator():
+    for text in (
+        "найди в поиске доктор дум lordfilm и открой первый сайт",
+        "найди в поиске доктор дум lordfilm",
+        "открой третью ссылку",
+        "выключи микрофон",
+        "запусти танки и нажми кнопку играть",
+        "включи первое видео",
+    ):
+        assert operator_hint(text), text
+        assert should_use_operator(text, Intent("search")), text
+
+    for text, intent in (
+        ("который час", Intent("time")),
+        ("открой YouTube", Intent("site")),
+        ("открой калькулятор", Intent("run_app")),
+        ("увеличь громкость", Intent("system")),
+        ("закрой окно", Intent("automation")),
+        ("включи музыку", Intent("app_action")),
+    ):
+        assert not operator_hint(text), text
+        assert not should_use_operator(text, intent), text
+    assert should_use_operator("сделай что-нибудь непонятное", None)
+
+
+def test_v3_operator_deepseek_only_never_calls_local():
+    cfg = _config("deepseek")
+    calls = {"deepseek": 0, "ollama": 0}
+
+    class FakeDeepSeek:
+        async def complete(self, messages, *, model=None, max_tokens=600):
+            calls["deepseek"] += 1
+            return '{"action":"chat","args":{"answer":"Ответ DeepSeek"}}'
+
+    class FakeOllama:
+        async def complete(self, *a, **k):
+            calls["ollama"] += 1
+            raise AssertionError("Ollama must not be called in DeepSeek-only mode")
+
+    async def scenario():
+        op = V3Operator(config_provider=lambda: cfg, deepseek=FakeDeepSeek(), ollama=FakeOllama())
+        result = await op.run("привет")
+        assert result.success and result.message == "Ответ DeepSeek"
+        assert result.planner == "v3:deepseek"
+        assert calls == {"deepseek": 1, "ollama": 0}
+
+    asyncio.run(scenario())
+
+
+def test_v3_operator_local_only_never_calls_deepseek():
+    cfg = _config("local")
+    calls = {"deepseek": 0, "ollama": 0}
+
+    class FakeDeepSeek:
+        async def complete(self, *a, **k):
+            calls["deepseek"] += 1
+            raise AssertionError("DeepSeek must not be called in Local-only mode")
+
+    class FakeOllama:
+        async def complete(self, messages, *, model=None, max_tokens=500):
+            calls["ollama"] += 1
+            return '{"action":"clarify","args":{"question":"Уточните запрос"}}'
+
+    async def scenario():
+        op = V3Operator(config_provider=lambda: cfg, deepseek=FakeDeepSeek(), ollama=FakeOllama())
+        result = await op.run("что-то")
+        assert result.success and result.message == "Уточните запрос"
+        assert result.planner == "v3:ollama"
+        assert calls == {"deepseek": 0, "ollama": 1}
+
+    asyncio.run(scenario())
+
+
+def test_v3_operator_no_cross_provider_fallback_when_unavailable():
+    cfg = _config("deepseek")
+    calls = {"ollama": 0}
+
+    class BrokenDeepSeek:
+        async def complete(self, *a, **k):
+            raise RuntimeError("DeepSeek недоступен")
+
+    class FakeOllama:
+        async def complete(self, *a, **k):
+            calls["ollama"] += 1
+            return '{"action":"chat","args":{"answer":"локальный ответ"}}'
+
+    async def scenario():
+        op = V3Operator(config_provider=lambda: cfg, deepseek=BrokenDeepSeek(), ollama=FakeOllama())
+        result = await op.run("привет")
+        assert not result.success
+        assert "DeepSeek недоступен" in result.message
+        assert calls["ollama"] == 0
+
+    asyncio.run(scenario())
+
+
+def test_v3_operator_invalid_plan_uses_deterministic_skill_without_other_ai():
+    cfg = _config("deepseek")
+
+    class BadPlanDeepSeek:
+        async def complete(self, *a, **k):
+            return "это не JSON"
+
+    class FakeOllama:
+        async def complete(self, *a, **k):
+            raise AssertionError("no local fallback")
+
+    async def scenario():
+        op = V3Operator(config_provider=lambda: cfg, deepseek=BadPlanDeepSeek(), ollama=FakeOllama())
+        plan, planner, fallback = await op._plan_with_provider("выключи микрофон в дискорде")
+        assert fallback is True
+        assert plan["action"] == "discord_toggle_mic"
+        assert plan["args"]["state"] == "off"
+        assert planner == "v3:deepseek:fallback"
+
+    asyncio.run(scenario())
+
+
+def test_v3_operator_recommendation_mode_does_not_execute():
+    cfg = _config("deepseek", mode="recommend")
+
+    class FakeDeepSeek:
+        async def complete(self, *a, **k):
+            return '{"action":"web_search_open_first","args":{"query":"доктор дум"}}'
+
+    async def scenario():
+        op = V3Operator(config_provider=lambda: cfg, deepseek=FakeDeepSeek(), ollama=None)
+
+        async def boom(*a, **k):
+            raise AssertionError("skill must not execute in recommendation mode")
+
+        op._execute = boom
+        result = await op.run("найди доктор дум")
+        assert result.success
+        assert "Рекомендация" in result.message
+        assert "browser.search_open_first" not in result.steps
+
+    asyncio.run(scenario())

@@ -71,7 +71,7 @@ def create_application(argv: list[str] | None = None) -> int:
         QMessageBox.information(
             None,
             APP_NAME,
-            "Dekstor V2 уже запущен.\n\nНайдите иконку в системном трее или завершите текущий экземпляр.",
+            f"{APP_NAME} уже запущен.\n\nНайдите иконку в системном трее или завершите текущий экземпляр.",
         )
         return 0
 
@@ -85,7 +85,7 @@ def create_application(argv: list[str] | None = None) -> int:
             config = config_store.config
         set_language(config.general.language)
         setup_logging(config.advanced.log_level)
-        log.info("Starting Dekstor V2 %s on Python %s", __version__, sys.version.split()[0])
+        log.info("Starting %s %s on Python %s", APP_NAME, __version__, sys.version.split()[0])
         if "--minimized" in argv:
             config.general.start_minimized = True
         store = DataStore()

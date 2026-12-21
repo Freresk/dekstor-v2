@@ -33,3 +33,10 @@ tmp-*
 *.mp4
 *.png.tmp
 .ptc-repl-*
+.v3*/
+.v3*
+v3_install.log
+.v3install/
+.v3data/
+.v3tmp/
+DekstorV3TestDebug.spec
