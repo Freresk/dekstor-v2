@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable
 from ..constants import cache_dir
 from ..integrations.system.automation import UIAutomationService
 from .browser import BrowserController, BrowserError
+from .desktop_input import send_key_combo
 from .planner import (
     PlanError,
     action_description,
@@ -25,6 +26,7 @@ from .vision import (
     CloudVision,
     LocalVision,
     OperatorVisionError,
+    capture_window,
     close_app_window,
     find_window,
     guard_window,
@@ -495,7 +497,10 @@ class V3Operator:
         x = int(located["x"])
         y = int(located["y"])
         before = icon_muted(located.get("shot"), x, y)
-        log.info("Discord icon located at (%s,%s); red-pixel muted=%s", x, y, before)
+        log.info(
+            "Discord icon located at (%s,%s) geometry left=%s top=%s %sx%s; red-pixel muted=%s",
+            x, y, located.get("left"), located.get("top"), located.get("width"), located.get("height"), before,
+        )
         if want is not None and before is want:
             return {
                 "message": f"Discord: {label} уже {'выключен' if want else 'включён'} (по иконке).",
@@ -507,21 +512,33 @@ class V3Operator:
         clicked = await cv.click_located(located)
         await asyncio.sleep(1.0)
         after = icon_muted(clicked.get("after_shot") or located.get("shot"), x, y)
+        used_hotkey = False
         if want is not None and after is not None and after is not want:
-            # Icon did not reach the wanted state — click once more and check
-            # again.  (Pixel state is deterministic, so this is not the old
-            # double-click caused by a hallucinated VLM state.)
-            log.info("Discord icon after first click muted=%s, want=%s; clicking once more", after, want)
-            clicked = await cv.click_located(located)
-            await asyncio.sleep(1.0)
-            after = icon_muted(clicked.get("after_shot") or located.get("shot"), x, y)
+            # The icon click missed (coordinates slightly off / click not
+            # delivered).  Instead of clicking blind again, try Discord's own
+            # global mute hotkey through SendInput (typing via SendInput works
+            # in the real user session), then re-check the icon pixels.
+            hotkey = "ctrl+shift+m" if is_mic else "ctrl+shift+d"
+            log.info("Discord icon after click muted=%s, want=%s; trying SendInput %s", after, want, hotkey)
+            try:
+                await asyncio.to_thread(send_key_combo, hotkey)
+                used_hotkey = True
+                await asyncio.sleep(1.0)
+                fresh = await asyncio.to_thread(capture_window, "Discord")
+                after = icon_muted(str(fresh.path), x, y)
+            except Exception as exc:
+                log.warning("Discord hotkey fallback failed: %s", exc)
         if want is not None and after is not None and after is not want:
             raise OperatorVisionError(
                 f"Не удалось {'выключить' if want else 'включить'} {label}: "
                 f"после клика иконка остаётся {'перечёркнутой' if after else 'обычной'} — проверьте вручную."
             )
         if after is want and want is not None:
-            message = f"Discord: {label} {'выключен' if want else 'включён'} — нажал иконку мышью, состояние проверено по иконке."
+            how = "клик по иконке + SendInput" if used_hotkey else "клик по иконке"
+            message = (
+                f"Discord: {label} {'выключен' if want else 'включён'} — {how}, "
+                "состояние проверено по иконке."
+            )
         else:
             message = f"Discord: нажал иконку {label} мышью; состояние по иконке не подтверждено — проверьте."
         return {
@@ -530,6 +547,7 @@ class V3Operator:
             "muted": after,
             "before_muted": before,
             "verification": "icon_pixels_after_click" if after is not None else "mouse_click",
+            "hotkey_fallback": used_hotkey,
         }
 
     # ------------------------------------------------------------------ run
