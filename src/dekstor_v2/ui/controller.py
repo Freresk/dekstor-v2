@@ -61,6 +61,14 @@ _REMOTE_CHAT_RE = re.compile(
     r"подскажи|посоветуй|перескажи|сформулируй|дай)\b)"
 )
 
+# Remote requests to show the screen.  They return an image attachment right
+# away instead of going through AI chat or the screen-question refusal path.
+_REMOTE_SHOW_SCREEN_RE = re.compile(
+    r"(?iu)^\s*(?:/screen|экран|покажи(?:\s+мне)?\s+(?:экран|скрин(?:шот)?|что\s+(?:сейчас\s+)?на\s+экране)|"
+    r"пришли(?:\s+мне)?\s+(?:экран|скрин(?:шот)?)|скинь\s+(?:экран|скрин(?:шот)?)|"
+    r"покажи\s+что\s+(?:сейчас\s+)?на\s+экране|что\s+(?:сейчас\s+)?на\s+экране)\s*[.!?]?\s*$"
+)
+
 
 @dataclass
 class ConfirmationRequest:
@@ -1746,8 +1754,8 @@ class AppController(QObject):
                 return reply or "Не удалось получить ответ по вложению."
             if not text:
                 return "Пустое сообщение."
-            if self._is_screen_question(text):
-                return "Вопросы о экране удалённо пока не поддерживаются. Используйте «сделай скриншот»."
+            if _REMOTE_SHOW_SCREEN_RE.match(text) or self._is_screen_question(text):
+                return await self._remote_screenshot(SimpleNamespace(args={"mode": "screen"}), text)
             if self._is_digest_command(text):
                 return "Сводка дня пока доступна только в Dekstor на ПК."
             try:

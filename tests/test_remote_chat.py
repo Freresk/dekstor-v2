@@ -86,3 +86,19 @@ def test_remote_question_detection():
     assert not AppController._is_remote_chat_question("сделай скриншот")
     assert not AppController._is_remote_chat_question("открой YouTube")
     assert not AppController._is_remote_chat_question("закрой окно")
+
+
+def test_remote_show_screen_returns_screenshot_attachment():
+    import tempfile
+    from pathlib import Path
+
+    async def scenario(tmp_path):
+        controller, _traces, calls, shot = make_controller(tmp_path)
+        for phrase in ("покажи экран", "/screen", "что на экране?", "пришли скриншот"):
+            result = await controller.handle_remote_command(phrase, None)
+            assert isinstance(result, RemoteReply), phrase
+            assert result.attachments == [shot], phrase
+        assert calls and all(call[0] == "screenshot" for call in calls)
+
+    with tempfile.TemporaryDirectory() as directory:
+        asyncio.run(scenario(Path(directory)))
