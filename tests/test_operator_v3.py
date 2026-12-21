@@ -653,3 +653,27 @@ def test_agent_tool_executor_runs_open_app(monkeypatch):
         assert "agent:tool" in res.steps
 
     asyncio.run(scenario())
+
+
+def test_skydive_step_limit_is_not_reported_as_success(monkeypatch):
+    from types import SimpleNamespace
+
+    import dekstor_v2.operator.skydive as sk
+
+    class FakeDS:
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            return '{"action":"click","x":10,"y":20,"description":"куда-то"}'
+
+    shot = SimpleNamespace(path="shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "send_click", lambda *a, **k: None)
+    monkeypatch.setattr(sk, "cursor_pos", lambda: (10, 20))
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Word")
+    agent = sk.SkydiveAgent(FakeDS(), show_overlay=False, max_steps=2)
+    data = asyncio.run(agent.run("щёлкни"))
+    assert data["success"] is False
+    assert "лимит" in data["message"].casefold()
+    assert data["steps"] == ["agent:click", "agent:click"]

@@ -234,6 +234,7 @@ class SkydiveAgent:
         task_extras: list[str] = []
         last_message = ""
         success = False
+        terminal_success: bool | None = None
         try:
             for step in range(1, self.max_steps + 1):
                 if time.monotonic() - started > self.max_seconds:
@@ -289,8 +290,10 @@ class SkydiveAgent:
                     if act == "done":
                         last_message = str(action.get("summary") or "Готово.").strip() or "Готово."
                         success = True
+                        terminal_success = True
                     elif act == "fail":
                         last_message = str(action.get("reason") or "Не удалось выполнить задачу.").strip()
+                        terminal_success = False
                     elif act == "point":
                         x, y = self._coords(action, shot)
                         note = str(action.get("note") or "Вот здесь").strip()
@@ -300,13 +303,16 @@ class SkydiveAgent:
                             overlay.set_status("Показываю на экране…")
                         last_message = f"{note} (координаты {x},{y})."
                         success = True
+                        terminal_success = True
                         await asyncio.sleep(self._pace(5.0))
                     elif act == "explain":
                         last_message = str(action.get("text") or "").strip()
                         success = bool(last_message)
+                        terminal_success = success
                     else:  # ask
                         last_message = str(action.get("question") or "Уточните, пожалуйста.").strip()
                         success = True
+                        terminal_success = True
                     history.append(f"{step}. {summary} → {last_message[:160]}")
                     break
 
@@ -334,7 +340,6 @@ class SkydiveAgent:
                         ok_tool, tool_message = False, f"ошибка инструмента: {exc}"
                         log.warning("Skydive tool %s failed: %s", tool_name, exc)
                     history.append(f"{step}. tool {tool_name} → {str(tool_message)[:220]}")
-                    success = bool(ok_tool)
                     last_message = str(tool_message)
                     await asyncio.sleep(self._pace(0.35))
                     continue
@@ -367,6 +372,12 @@ class SkydiveAgent:
                     overlay.close()
                 except Exception:
                     pass
+        # Only an explicit terminal result (done/guidance/ask) counts as success;
+        # a tool or click followed by the step limit is not a completed task.
+        if terminal_success is None:
+            success = False
+        else:
+            success = bool(terminal_success)
         return {
             "success": success,
             "message": last_message or ("Готово." if success else "Задача не выполнена."),
