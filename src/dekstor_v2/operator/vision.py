@@ -90,6 +90,43 @@ def _focus_window(hwnd: int, *, strict: bool = False) -> None:
                 win32gui.SetForegroundWindow(hwnd)
             except Exception:
                 pass
+        if win32gui.GetForegroundWindow() != hwnd:
+            # Last resort: attach our thread to the foreground/target input
+            # queues and retry; this is the classic SetForegroundWindow unlock.
+            try:
+                import ctypes
+                import win32api
+                import win32process
+
+                user32 = ctypes.windll.user32
+                current = win32api.GetCurrentThreadId()
+                fg = win32gui.GetForegroundWindow()
+                fg_thread = win32process.GetWindowThreadProcessId(fg)[0] if fg else 0
+                target_thread = win32process.GetWindowThreadProcessId(hwnd)[0]
+                attached: list[int] = []
+                for other in {fg_thread, target_thread}:
+                    if other and other != current:
+                        try:
+                            if user32.AttachThreadInput(current, other, True):
+                                attached.append(other)
+                        except Exception:
+                            pass
+                try:
+                    win32gui.BringWindowToTop(hwnd)
+                    win32gui.SetForegroundWindow(hwnd)
+                    try:
+                        win32gui.SetFocus(hwnd)
+                    except Exception:
+                        pass
+                finally:
+                    for other in attached:
+                        try:
+                            user32.AttachThreadInput(current, other, False)
+                        except Exception:
+                            pass
+                time.sleep(0.3)
+            except Exception:
+                pass
         win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
         time.sleep(0.35)
         if strict and win32gui.GetForegroundWindow() != hwnd:
@@ -152,14 +189,30 @@ async def type_text_in_window(text: str, window: str = "") -> dict[str, Any]:
         if "dekstor" in title.casefold():
             raise OperatorVisionError("Ввод текста в собственное окно Dekstor запрещён.")
     old_clipboard = ""
+    # Word/Excel: direct COM insertion into the *active* Office instance is
+    # more reliable than clipboard paste.  Real user video showed Word opened
+    # but text absent despite a "success" from the clipboard path.  Use a
+    # worker thread + short timeout (COM startup can block on Office dialogs);
+    # fall back to paste if COM fails or is unavailable.
+    com_verification = await _try_office_com_type(text, title)
+    if com_verification:
+        return {
+            "window": title,
+            "hwnd": hwnd,
+            "length": len(text),
+            "verification": com_verification,
+        }
     try:
         old_clipboard = pyperclip.paste()
     except Exception:
         pass
     try:
         pyperclip.copy(text)
-        pyautogui.hotkey("ctrl", "v")
-        await asyncio.sleep(0.6)
+        await asyncio.sleep(0.15)
+        pyautogui.hotkey("ctrl", "v", interval=0.08)
+        # Hold the clipboard long enough for slow Office paste handlers; the
+        # old 0.6 s restore could replace text before Word consumed it.
+        await asyncio.sleep(2.0)
     except Exception as exc:
         raise OperatorVisionError(f"Не удалось ввести текст: {exc}") from exc
     finally:
@@ -173,6 +226,34 @@ async def type_text_in_window(text: str, window: str = "") -> dict[str, Any]:
         "length": len(text),
         "verification": "clipboard_paste",
     }
+
+
+async def _try_office_com_type(text: str, title: str) -> str:
+    low = (title or "").casefold()
+    if "word" not in low and "excel" not in low:
+        return ""
+
+    def _work() -> str:
+        import pythoncom
+        import win32com.client
+
+        pythoncom.CoInitialize()
+        try:
+            if "word" in low:
+                app = win32com.client.GetActiveObject("Word.Application")
+                app.Selection.TypeText(text)
+                return "word_com"
+            app = win32com.client.GetActiveObject("Excel.Application")
+            app.ActiveCell.Value = text
+            return "excel_com"
+        finally:
+            pythoncom.CoUninitialize()
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_work), timeout=5.0)
+    except Exception as exc:
+        log.warning("Office COM typing failed for %r; falling back to clipboard: %s", title, exc)
+        return ""
 
 
 async def press_key_in_window(key: str, window: str = "") -> dict[str, Any]:

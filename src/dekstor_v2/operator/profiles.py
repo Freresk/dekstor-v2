@@ -82,6 +82,37 @@ def _focus_window(hwnd: int) -> None:
                 win32gui.SetForegroundWindow(hwnd)
             except Exception:
                 pass
+        if win32gui.GetForegroundWindow() != hwnd:
+            try:
+                import ctypes
+                import win32api
+                import win32process
+
+                user32 = ctypes.windll.user32
+                current = win32api.GetCurrentThreadId()
+                fg = win32gui.GetForegroundWindow()
+                fg_thread = win32process.GetWindowThreadProcessId(fg)[0] if fg else 0
+                target_thread = win32process.GetWindowThreadProcessId(hwnd)[0]
+                attached: list[int] = []
+                for other in {fg_thread, target_thread}:
+                    if other and other != current:
+                        try:
+                            if user32.AttachThreadInput(current, other, True):
+                                attached.append(other)
+                        except Exception:
+                            pass
+                try:
+                    win32gui.BringWindowToTop(hwnd)
+                    win32gui.SetForegroundWindow(hwnd)
+                finally:
+                    for other in attached:
+                        try:
+                            user32.AttachThreadInput(current, other, False)
+                        except Exception:
+                            pass
+                time.sleep(0.3)
+            except Exception:
+                pass
         win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
         time.sleep(0.35)
         if win32gui.GetForegroundWindow() != hwnd:
