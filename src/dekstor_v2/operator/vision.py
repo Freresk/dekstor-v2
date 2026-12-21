@@ -526,7 +526,7 @@ class CloudVision:
             self.deepseek.complete(
                 messages,
                 model="deepseek-flash",
-                max_tokens=450,
+                max_tokens=900,
                 response_format={"type": "json_object"},
             ),
             timeout=self.timeout,
@@ -548,7 +548,7 @@ class CloudVision:
             f"На изображении окно «{shot.title}» размером {shot.width}×{shot.height} пикселей.\n"
             f"Найди элемент: «{description}».\n"
             'Верни ТОЛЬКО JSON: {"found": true, "x": <центр по X в пикселях изображения>, '
-            '"y": <центр по Y в пикселях изображения>, "label": "что это"} '
+            '"y": <центр по Y в пикселях изображения>, "label": "кратко, до 5 слов"} '
             'или {"found": false, "reason": "почему не видно"}.\n'
             "Координаты — пиксели изображения (0..ширина-1, 0..высота-1). "
             "Не угадывай, если элемента не видно; не путай похожие иконки."
@@ -618,11 +618,23 @@ class CloudVision:
             f"{question}\n"
             "Верни ТОЛЬКО валидный JSON-объект с короткими полями, без markdown и пояснений."
         )
-        raw = await self._ask(shot, full_question)
-        try:
-            return _parse_json_object(raw)
-        except Exception as exc:
-            raise OperatorVisionError(f"Vision вернула не JSON: {str(raw)[:200]}") from exc
+        last_error: Exception | None = None
+        raw = ""
+        for attempt in range(2):
+            try:
+                raw = await self._ask(shot, full_question)
+                return _parse_json_object(raw)
+            except Exception as exc:
+                last_error = exc
+                log.warning(
+                    "Cloud vision ask attempt %d failed: %s (raw=%r)",
+                    attempt + 1,
+                    exc,
+                    str(raw or "")[:200],
+                )
+                if attempt == 0:
+                    await asyncio.sleep(0.6)
+        raise OperatorVisionError(f"Vision вернула не JSON: {str(raw)[:200]}") from last_error
 
     async def click(self, description: str, window: str = "", *, double: bool = False) -> dict[str, Any]:
         located = await self.locate(description, window)

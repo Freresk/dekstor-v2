@@ -134,6 +134,13 @@ def _vk_for(token: str) -> int:
     if low in _VK:
         return _VK[low]
     if len(low) == 1:
+        # Latin letters/digits are layout-independent VK codes; VkKeyScanW
+        # returns -1 for them under a Russian layout (real alpha.19 bug:
+        # "ctrl+n" → "Неизвестная клавиша: n").
+        if "a" <= low <= "z":
+            return 0x41 + (ord(low) - ord("a"))
+        if "0" <= low <= "9":
+            return 0x30 + (ord(low) - ord("0"))
         # VkKeyScanW maps a character to its virtual-key code; the high byte
         # contains the required shift state.  For plain ASCII letters/digits
         # this is straightforward; Cyrillic letters use Unicode events instead.

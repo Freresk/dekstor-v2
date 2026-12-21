@@ -232,7 +232,10 @@ class V3Operator:
                     found = await self._discord_toggle_by_mouse("mic", state)
                     return True, str(found.get("message")), dict(found), "discord.toggle_mic.vision"
                 except Exception as exc:
-                    log.warning("Discord mic mouse toggle failed; falling back to hotkey: %s", exc)
+                    log.warning("Discord mic mouse toggle failed: %s", exc)
+                    raise OperatorVisionError(
+                        f"Discord: не удалось выключить/включить микрофон мышью и зрением: {exc}"
+                    ) from exc
             found = await self._get_profiles().discord_toggle_mic(hotkey=hotkey, state=state)
             return True, str(found.get("message") or "Discord: микрофон переключён."), dict(found), "discord.toggle_mic"
         if action == "discord_toggle_deafen":
@@ -246,7 +249,10 @@ class V3Operator:
                     found = await self._discord_toggle_by_mouse("deafen", state)
                     return True, str(found.get("message")), dict(found), "discord.toggle_deafen.vision"
                 except Exception as exc:
-                    log.warning("Discord deafen mouse toggle failed; falling back to hotkey: %s", exc)
+                    log.warning("Discord deafen mouse toggle failed: %s", exc)
+                    raise OperatorVisionError(
+                        f"Discord: не удалось переключить наушники мышью и зрением: {exc}"
+                    ) from exc
             found = await self._get_profiles().discord_toggle_deafen(hotkey=hotkey, state=state)
             return True, str(found.get("message") or "Discord: наушники переключены."), dict(found), "discord.toggle_deafen"
         if action == "tanks_launch_play":
@@ -443,7 +449,7 @@ class V3Operator:
         delivered in this environment, while mouse clicks work.  We click the
         icon and verify the resulting state with DeepSeek vision.
         """
-        cv = self._get_cloud_vision()
+        cv = CloudVision(self.deepseek, timeout=20.0)
         is_mic = kind == "mic"
         label = "микрофон" if is_mic else "наушники (deafen)"
         icon_desc = (

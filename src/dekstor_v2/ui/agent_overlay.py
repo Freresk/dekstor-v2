@@ -146,7 +146,7 @@ class _Control(QWidget):
         self.adjustSize()
 
     def _toggle_pause(self) -> None:
-        self._overlay.set_paused(not self._overlay.paused)
+        self._overlay.set_paused(not self._overlay.paused, auto=False)
 
     def _submit_instruction(self) -> None:
         text = self.instruction_edit.text().strip()
@@ -177,6 +177,7 @@ class AgentOverlay:
     def __init__(self, task: str = "") -> None:
         self.paused = False
         self.stop_requested = False
+        self.pause_auto = False
         self._instructions: list[str] = []
         self._task = task
         self._canvas = _Canvas()
@@ -240,8 +241,9 @@ class AgentOverlay:
         self._canvas.drawings.clear()
         self._canvas.update()
 
-    def set_paused(self, paused: bool, reason: str = "") -> None:
+    def set_paused(self, paused: bool, reason: str = "", *, auto: bool = False) -> None:
         self.paused = bool(paused)
+        self.pause_auto = bool(paused and auto)
         self._control.set_paused(self.paused)
         if reason:
             self.set_status(reason)
@@ -254,7 +256,7 @@ class AgentOverlay:
         if not text:
             return
         self._instructions.append(text)
-        self.set_paused(True, "Указание принято — нажмите «Продолжить»")
+        self.set_paused(True, "Указание принято — нажмите «Продолжить»", auto=False)
 
     def take_instructions(self) -> list[str]:
         items = list(self._instructions)
@@ -264,6 +266,7 @@ class AgentOverlay:
     def _stop(self) -> None:
         self.stop_requested = True
         self.paused = False
+        self.pause_auto = False
         self._control.set_paused(False)
         self.set_status("Останавливаюсь…")
 

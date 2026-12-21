@@ -740,3 +740,13 @@ def test_skydive_tool_args_normalization_for_open_app_and_browser():
     assert d["state"] == "off"
     e = sk.SkydiveAgent._normalize_tool_args("type_text", {}, {"description": "написать", "text": "привет"}, "Word")
     assert e["text"] == "привет" and e["window"] == "Word"
+
+
+def test_desktop_input_key_mapping_latin_under_russian_layout():
+    from dekstor_v2.operator.desktop_input import _vk_for
+
+    assert _vk_for("n") == 0x4E
+    assert _vk_for("v") == 0x56
+    assert _vk_for("a") == 0x41
+    assert _vk_for("5") == 0x35
+    assert _vk_for("enter") == 0x0D

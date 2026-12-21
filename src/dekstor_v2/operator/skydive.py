@@ -113,6 +113,7 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 - Для отправки сообщений/удаления/оплаты/опасных действий система сама спросит подтверждение; описывай действие в description.
 - У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот; при просьбе написать сам создаст документ), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, type_text, press_key, vision_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
 - Если приложение ещё открывается — верни wait 1–2 секунды и посмотри снова.
+- Если Word показывает ошибку «Приложению Word не удалось создать рабочий файл. Проверьте переменную среды TEMP»: нажми OK, закрой все окна Word (крестик/Alt+F4), подожди 1–2 с и открой Word заново. Если ошибка повторяется — верни fail с текстом, что проблема в самом Word/TEMP, а не в Агенте.
 - Если задача выполнена — верни done с кратким итогом. Если застрял — fail с причиной.
 - Не более одного действия за шаг. Не работай с банками/паролями/UAC.
 - Отвечай ТОЛЬКО валидным JSON-объектом, без markdown.
@@ -205,10 +206,10 @@ class SkydiveAgent:
                     self.deepseek.complete(
                         messages,
                         model="deepseek-flash",
-                        max_tokens=600,
+                        max_tokens=900,
                         response_format={"type": "json_object"},
                     ),
-                    timeout=50.0,
+                    timeout=30.0,
                 )
                 data = _parse_json_object(str(raw or ""))
                 if not isinstance(data, dict) or not data.get("action"):
@@ -371,7 +372,12 @@ class SkydiveAgent:
                     if overlay is not None:
                         overlay.set_status(f"Инструмент: {tool_name}…")
                     try:
-                        ok_tool, tool_message = await self.tool_executor(tool_name, tool_args)
+                        ok_tool, tool_message = await asyncio.wait_for(
+                            self.tool_executor(tool_name, tool_args), timeout=50.0
+                        )
+                    except asyncio.TimeoutError:
+                        ok_tool, tool_message = False, f"инструмент «{tool_name}» не ответил за 50 с"
+                        log.warning("Skydive tool %s timed out after 50 s", tool_name)
                     except Exception as exc:
                         ok_tool, tool_message = False, f"ошибка инструмента: {exc}"
                         log.warning("Skydive tool %s failed: %s", tool_name, exc)
@@ -453,7 +459,13 @@ class SkydiveAgent:
             return True
         if getattr(overlay, "paused", False):
             overlay.set_status("Пауза — нажмите «Продолжить» или «Стоп»")
+            auto = bool(getattr(overlay, "pause_auto", False))
+            resume_at = time.monotonic() + 18.0
             while getattr(overlay, "paused", False) and not getattr(overlay, "stop_requested", False):
+                if auto and time.monotonic() >= resume_at:
+                    log.info("Skydive: auto-resume after mouse-takeover pause")
+                    overlay.set_paused(False, "Продолжаю после паузы…", auto=False)
+                    break
                 await asyncio.sleep(0.12)
             return bool(getattr(overlay, "stop_requested", False))
         return False
@@ -463,7 +475,11 @@ class SkydiveAgent:
             return False
         cur = cursor_pos()
         if abs(cur[0] - expected[0]) + abs(cur[1] - expected[1]) > 28:
-            overlay.set_paused(True, "Вы взяли управление — пауза. Нажмите «Продолжить» или «Стоп».")
+            overlay.set_paused(
+                True,
+                "Вы взяли управление — пауза (автопродолжение через 18 с). «Продолжить» / «Стоп».",
+                auto=True,
+            )
             return True
         return False
 
