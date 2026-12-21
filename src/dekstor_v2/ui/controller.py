@@ -1519,11 +1519,18 @@ class AppController(QObject):
             source=source,
             confirm=self._confirm_async,
         )
-        execution = (
-            ExecutionResult.ok(result.message, **result.details)
-            if result.success
-            else ExecutionResult.fail(result.message)
-        )
+        # Skill details often contain their own "message" key (Discord, Tanks,
+        # local vision).  Pass them under ``data`` instead of splatting them
+        # into ExecutionResult, where "message" is already a field.  Real user
+        # testing hit: ExecutionResult.ok() got multiple values for 'message'.
+        if result.success:
+            execution = ExecutionResult(
+                success=True,
+                message=result.message,
+                data={"details": result.details},
+            )
+        else:
+            execution = ExecutionResult.fail(result.message)
         route = RouteResult(
             kind=RouteKind.BUILTIN,
             text=cleaned,

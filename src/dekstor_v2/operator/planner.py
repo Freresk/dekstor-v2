@@ -14,6 +14,7 @@ from typing import Any
 PLAN_ACTIONS = {
     "sequence",
     "open_app",
+    "close_app",
     "browser_search",
     "web_search_open_first",
     "browser_open_result",
@@ -46,9 +47,10 @@ SKILLS_PROMPT = """Доступные навыки (выбери РОВНО од
 11. type_text {"text": "...", "window": "..."} — ввести текст в сфокусированное поле/документ указанного окна (Word, Excel, Блокнот и т.п.), без нажатия Enter. Для Word/Excel после открытия пустого документа можно ввести текст. Не используй для паролей и переписки без необходимости; в окнах переписки policy потребует подтверждение.
 12. press_key {"key": "enter|esc|tab|ctrl+s|alt+f4|...", "window": "..."} — нажать клавишу или комбинацию в окне. Enter после выбора плитки шаблона Word/Excel; Esc — закрыть меню/диалог. Опасные/системные комбинации (alt+f4, ctrl+s, win+r и т.п.) требуют подтверждения или запрещены.
 13. open_app {"name": "Word|Excel|Блокнот|..."} — открыть приложение по имени/ярлыку и дождаться окна. Для Word/Excel используй open_app → press_key ctrl+n (или vision_click плитки) → type_text.
-14. clarify {"question": "..."} — задать уточняющий вопрос, если запрос непонятен или неоднозначен.
-15. chat {"answer": "..."} — коротко ответить, если пользователь просто задал вопрос, а не просил действие.
-16. unsupported {"reason": "..."} — если навыка пока нет или действие опасно/запрещено.
+14. close_app {"name": "Word|Excel|..."} — закрыть окно приложения. Требует подтверждения пользователя; при несохранённых изменениях Word/Excel покажет свой диалог сохранения.
+15. clarify {"question": "..."} — задать уточняющий вопрос, если запрос непонятен или неоднозначен.
+16. chat {"answer": "..."} — коротко ответить, если пользователь просто задал вопрос, а не просил действие.
+17. unsupported {"reason": "..."} — если навыка пока нет или действие опасно/запрещено.
 
 Правила:
 - Отвечай ТОЛЬКО валидным JSON-объектом без markdown и пояснений: {"action": "...", "args": {...}}.
@@ -236,6 +238,8 @@ def action_description(action: str, args: dict[str, Any]) -> str:
         return "последовательность шагов"
     if action == "open_app":
         return f"открыть приложение «{args.get('name', '')}»"
+    if action == "close_app":
+        return f"закрыть приложение «{args.get('name', '')}»"
     if action == "browser_search":
         return f"открыть поиск: {args.get('query', '')}"
     if action == "web_search_open_first":

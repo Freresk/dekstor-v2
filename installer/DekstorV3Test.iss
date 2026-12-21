@@ -1,6 +1,6 @@
 ; Inno Setup 6 installer for Dekstor V3 Test (per-user, no admin required)
 #define MyAppName "Dekstor V3 Test"
-#define MyAppVersion "3.0.0-alpha.7"
+#define MyAppVersion "3.0.0-alpha.8"
 #define MyAppPublisher "Dekstor"
 #define MyAppExeName "DekstorV3Test.exe"
 #define MyAppId "{{6C7A6E58-814E-4B23-9D4D-410EC87A9959}"
@@ -27,7 +27,7 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 AppMutex=DekstorV3Test.SingleInstance
-VersionInfoVersion=3.0.0.7
+VersionInfoVersion=3.0.0.8
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Установщик Dekstor V3 Test
 VersionInfoProductName={#MyAppName}
@@ -71,7 +71,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-registry-v3.ps1"" -AppPath ""{app}"""; Flags: runhidden
-Filename: "{app}\{#MyAppExeName}"; Description: "Запустить Dekstor V3 Test"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\launch-v3.cmd"; Description: "Запустить Dekstor V3 Test"; Flags: nowait postinstall skipifsilent
 
 [Code]
 var

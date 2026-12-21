@@ -71,9 +71,21 @@ def should_use_operator(cleaned_text: str, intent: Any) -> bool:
     name = str(getattr(intent, "name", "") or "")
     if name == "search":
         return True
-    if name in {"automation", "app_action"}:
-        # Generic "нажми кнопку X" / "включи музыку" remain fast unless an
-        # operator hint above already claimed the request.
+    if name == "automation":
+        # V3: generic click/type belong to the operator, so they use cloud/local
+        # vision and the policy engine instead of the old local-only automation
+        # path. (Real user testing: "нажми на плитку..." was swallowed by the
+        # legacy parser.)  Window management (active/read/focus) and closing a
+        # window/tab remain fast deterministic built-ins.
+        action = str(getattr(intent, "args", {}).get("action", "") or "")
+        if action in {"click", "type"}:
+            click_name = str(getattr(intent, "args", {}).get("name", "") or "").casefold()
+            if action == "click" and click_name in {"закрыть окно", "закрыть вкладку"}:
+                return False
+            return True
+        return False
+    if name == "app_action":
+        # Media hotkeys (music play/next etc.) remain on the fast local path.
         return False
     # system, time, help, stop_tts, app_settings, run_app, site, url are fast.
     return False

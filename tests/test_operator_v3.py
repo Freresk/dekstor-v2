@@ -15,8 +15,9 @@ from dekstor_v2.operator.router import operator_hint, should_use_operator
 
 
 class Intent:
-    def __init__(self, name):
+    def __init__(self, name, args=None):
         self.name = name
+        self.args = args or {}
 
 
 def _config(provider="deepseek", mode="manage", engine="google"):
@@ -51,6 +52,8 @@ def test_policy_classes_and_matrix():
     assert evaluate_operator_action("vision_click", description="иконка микрофона").allowed
     risky = evaluate_operator_action("vision_click", description="кнопка Удалить")
     assert risky.allowed and risky.needs_confirmation
+    save = evaluate_operator_action("vision_click", description="кнопка Сохранить")
+    assert save.allowed and save.needs_confirmation
     assert not evaluate_operator_action(
         "vision_click", mode="recommend", description="иконка микрофона"
     ).allowed
@@ -88,6 +91,14 @@ def test_press_key_policy_and_plan():
     assert evaluate_operator_action("press_key", description="enter", window="Discord").needs_confirmation
     assert evaluate_operator_action("press_key", description="alt+f4", window="Word").needs_confirmation
     assert not evaluate_operator_action("press_key", description="win+r", window="Word").allowed
+
+
+def test_close_app_requires_confirmation():
+    plan = parse_plan('{"action":"close_app","args":{"name":"Word"}}')
+    assert plan["action"] == "close_app"
+    decision = evaluate_operator_action("close_app")
+    assert decision.allowed and decision.needs_confirmation
+    assert not evaluate_operator_action("close_app", mode="recommend").allowed
 
 
 def test_sequence_plan_validation():
@@ -192,6 +203,12 @@ def test_router_keeps_fast_universal_and_sends_tasks_to_operator():
         assert not operator_hint(text), text
         assert not should_use_operator(text, intent), text
     assert should_use_operator("сделай что-нибудь непонятное", None)
+    # V3: generic click/type go to the operator; window management stays fast.
+    assert should_use_operator("нажми на плитку новый документ", Intent("automation", {"action": "click", "name": "плитку новый документ"}))
+    assert should_use_operator("введи текст привет", Intent("automation", {"action": "type"}))
+    assert should_use_operator("нажми на кнопку играть", Intent("automation", {"action": "click", "name": "играть"}))
+    assert not should_use_operator("закрой окно", Intent("automation", {"action": "click", "name": "закрыть окно"}))
+    assert not should_use_operator("прочитай окно", Intent("automation", {"action": "read"}))
 
 
 def test_v3_operator_deepseek_only_never_calls_local():
@@ -305,5 +322,53 @@ def test_v3_operator_recommendation_mode_does_not_execute():
         assert result.success
         assert "Рекомендация" in result.message
         assert "browser.search_open_first" not in result.steps
+
+    asyncio.run(scenario())
+
+
+def test_maybe_run_v3_operator_handles_details_with_message_key():
+    """Regression: Discord/Tanks skill details include a 'message' key."""
+    from types import SimpleNamespace
+
+    from dekstor_v2.core.models import RouteKind
+    from dekstor_v2.operator.agent import OperatorResult
+    from dekstor_v2.ui.controller import AppController
+
+    presented = []
+    traces = []
+
+    class FakeOperator:
+        async def run(self, *a, **k):
+            return OperatorResult(
+                success=True,
+                message="Discord: выключил микрофон",
+                details={"message": "Discord: выключил микрофон", "window": "Discord"},
+                steps=["plan:discord_toggle_mic", "discord.toggle_mic"],
+                planner="v3:deepseek",
+                action="discord_toggle_mic",
+            )
+
+    async def confirm(title, text):
+        return True
+
+    fake = SimpleNamespace(
+        config=SimpleNamespace(
+            operator=SimpleNamespace(enabled=True),
+            voice=SimpleNamespace(wake_words=[]),
+        ),
+        v3_operator=FakeOperator(),
+        _should_use_v3_operator=lambda text: True,
+        _confirm_async=confirm,
+        _append_trace=lambda trace: traces.append(trace),
+        _present_result=lambda route, to_chat=True: presented.append(route),
+    )
+
+    async def scenario():
+        handled = await AppController._maybe_run_v3_operator(fake, "выключи микрофон", "voice_command", "")
+        assert handled
+        assert presented and presented[0].kind == RouteKind.BUILTIN
+        assert presented[0].result is not None and presented[0].result.success
+        assert presented[0].result.data["details"]["window"] == "Discord"
+        assert traces and traces[0].success
 
     asyncio.run(scenario())

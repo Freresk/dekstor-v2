@@ -50,8 +50,9 @@ _FORBIDDEN_SKILLS = {"shell", "terminal", "registry", "uac", "format", "shutdown
 _RISKY_CLICK_WORDS = (
     "удал", "формат", "выключ", "заверш", "закрой", "закрыть", "отправ", "купить",
     "оплат", "перевед", "подтверд", "разреш", "установ", "обнов", "выход", "сброс",
-    "очист", "drop", "delete", "remove", "send", "buy", "pay", "shutdown", "format",
-    "confirm", "uninstall", "close", "exit", "logout", "factory", "reset",
+    "очист", "сохран", "запис", "drop", "delete", "remove", "send", "buy", "pay",
+    "shutdown", "format", "confirm", "uninstall", "close", "exit", "logout",
+    "factory", "reset", "save",
 )
 
 _CHAT_WINDOW_WORDS = (

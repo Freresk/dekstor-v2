@@ -315,6 +315,52 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
     }
 
 
+async def close_app_window(name: str) -> dict[str, Any]:
+    """Ask an app window to close gracefully (WM_CLOSE; no synthetic input)."""
+    raw = (name or "").strip().strip('"')
+    if not raw:
+        raise OperatorVisionError("Не указано приложение для закрытия.")
+    low = raw.casefold().replace("ё", "е")
+    keywords = [raw]
+    if low in {"word", "ворд"}:
+        keywords = ["word", "документ"]
+    elif low in {"excel", "эксель"}:
+        keywords = ["excel", "книга"]
+    elif low in {"notepad", "блокнот"}:
+        keywords = ["блокнот", "notepad"]
+    elif low == "discord":
+        keywords = ["discord"]
+    found: tuple[int, str] | None = None
+    for keyword in keywords:
+        found = find_window(keyword)
+        if found is not None:
+            break
+    if found is None:
+        raise OperatorVisionError(f"Окно «{raw}» не найдено.")
+    hwnd, title = found
+    if "dekstor" in title.casefold():
+        raise OperatorVisionError("Закрытие собственного окна Dekstor через ИИ запрещено.")
+    try:
+        import win32con
+        import win32gui
+
+        win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+    except Exception as exc:
+        raise OperatorVisionError(f"Не удалось отправить закрытие окну «{title}»: {exc}") from exc
+    await asyncio.sleep(1.2)
+    still_open = False
+    try:
+        still_open = bool(win32gui.IsWindow(hwnd) and win32gui.IsWindowVisible(hwnd))
+    except Exception:
+        pass
+    return {
+        "window": title,
+        "hwnd": hwnd,
+        "closed": not still_open,
+        "verification": "wm_close_sent",
+    }
+
+
 class CloudVision:
     """DeepSeek-only visual grounding.  Uses deepseek-flash; no other model."""
 

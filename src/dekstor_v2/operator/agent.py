@@ -25,6 +25,7 @@ from .vision import (
     CloudVision,
     LocalVision,
     OperatorVisionError,
+    close_app_window,
     guard_window,
     open_app_by_name,
     press_key_in_window,
@@ -297,6 +298,19 @@ class V3Operator:
             found = await open_app_by_name(name)
             message = f"Открыл «{name}» — окно «{found.get('window')}»."
             return True, message, dict(found), "app.open"
+        if action == "close_app":
+            name = str(args.get("name") or "").strip()
+            if not name:
+                raise OperatorVisionError("Не указано приложение для закрытия.")
+            found = await close_app_window(name)
+            if found.get("closed"):
+                message = f"Закрыл «{name}» (окно «{found.get('window')}»)."
+            else:
+                message = (
+                    f"Отправил закрытие окну «{found.get('window')}». Оно ещё открыто — "
+                    "возможно, ждёт сохранения файла или подтверждения."
+                )
+            return True, message, dict(found), "app.close"
         raise RuntimeError(f"Навык «{action}» не реализован в alpha.")
 
     # ------------------------------------------------------------------ run
