@@ -1,6 +1,6 @@
 # Dekstor V3 Test — руководство тестовой версии
 
-Версия: **3.0.0-alpha.47**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
+Версия: **3.0.0-alpha.48**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
 
 ## Что уже есть в этой alpha
 
@@ -216,6 +216,11 @@
   - `uia_click` в политике проходит те же запреты/подтверждения, что vision_click (нельзя нажать «Удалить», «Оплатить» и т. п.); окно фокусируется и проверяется перед SendInput-кликом по центру UIA-контрола; при ошибке UIA агент возвращается к Vision.
   - 42 операторских теста (новые: политика uia_click, выбор/форматирование элементов, промпт).
 - **alpha.47 — живая проверка (Medium):** на тестовом WinForms-окне «UIA Probe Window» команда «нажми кнопку Test UIA…» → DeepSeek получил список UIA (`button «Test UIA»`), выбрал **`tool uia_click`** (а не vision_click/координаты), V3 нашёл контрол (x=1302,y=695), сфокусировал окно, кликнул SendInput; заголовок окна сменился на «UIA Probe Window - clicked», на форме появилось «Clicked via UIA»; **success 5.6 с**. Важно: из низкоцелостного DSH тот же UIA-снимок пуст — слой работает именно в Medium-процессе V3. Лог: `.v3video6/alpha47-uia-live.log`.
+- **alpha.48 — проверка фокуса/цели и click→verify→click (идеи DeskDive/OpenSky):**
+  - **Focus guard:** перед low-level `type`/`key` Агент сверяет активное окно с тем, для которого строился план. Если фокус сменился или активен сам Dekstor — ввод отменяется (`agent:focus_changed`), Агент сначала фокусирует целевое окно. `alt+tab`/`win` разрешены как переключатели окон. Это защищает от ввода текста в чужой чат/поле при Alt+Tab или всплывшем диалоге.
+  - **Repeat-click guard:** если клик (`click`, `vision_click`, `uia_click`) не дал заметного изменения экрана, повторный клик по той же цели блокируется (`agent:repeat_click_blocked`) до изменения экрана. Вместе с ProgressGuard (3 действия без изменений → стоп) это реализует «click → verify → click»: второй клик только после видимого эффекта первого.
+  - **UIA safety:** `snapshot_window` больше не подставляет чужое foreground-окно, если запрошенное окно не найдено; проверяет `IsWindow(hwnd)`; UIA-снимок в тестах с фиктивным screenshot-путём не вызывается (устранён access violation UIAutomation в pytest).
+  - 43 операторских теста.
 - Автотесты: **112 passed** (полный прогон после исправлений alpha.8).
 - Вживую:
   - DeepSeek-планировщик корректно определяет действия: `web_search_open_first`, `browser_search`, `browser_open_result`, `discord_toggle_mic off`, `youtube_first_video`, `tanks_launch_play`, `chat`, `unsupported` для выключения ПК.
@@ -252,6 +257,6 @@
 ## Файлы
 
 - План: `V3_TEST_VERSION_PLAN.md`.
-- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.47.exe`.
+- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.48.exe`.
 - Лог: `<папка установки>\data\logs\dekstor.log` (текущая тестовая установка — `.v3install\data\logs\dekstor.log`).
 - Конфиг: `<папка установки>\data\config.json`.

@@ -990,3 +990,21 @@ def test_uia_layer_policy_matching_and_prompt():
         history="", extra="", custom="", elements=text,
     )
     assert "Элементы UI Automation" in prompt and "Сохранить" in prompt
+
+
+def test_focus_guard_and_click_signature():
+    from dekstor_v2.operator.skydive import _click_signature, _focus_allows_input
+
+    assert _focus_allows_input("type", "", "Документ1 - Word", "Документ1 - Word")
+    assert not _focus_allows_input("type", "", "Документ1 - Word", "Другое окно")
+    assert not _focus_allows_input("type", "", "Документ1 - Word", "Dekstor V3 Test")
+    assert not _focus_allows_input("key", "enter", "Документ1 - Word", "Dekstor V3 Test")
+    assert _focus_allows_input("key", "alt+tab", "Документ1 - Word", "Декущий другое")
+    assert _focus_allows_input("key", "win", "x", "Dekstor V3 Test")
+    assert _focus_allows_input("click", "", "x", "Dekstor V3 Test")
+    a = _click_signature("click", {"x": 100, "y": 200, "button": "left"})
+    b = _click_signature("click", {"x": 101, "y": 199, "button": "left"})
+    assert a == b and a
+    assert a != _click_signature("click", {"x": 300, "y": 400})
+    assert _click_signature("tool", {}, "uia_click", {"name": "Сохранить", "window": "Word"}) == \
+        _click_signature("tool", {}, "uia_click", {"name": "сохранить", "window": "word"})

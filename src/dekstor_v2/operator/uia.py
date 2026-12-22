@@ -78,6 +78,12 @@ def snapshot_window(
         pass
     try:
         found = find_window(window) if window else None
+        if window and found is None:
+            # Do not silently inspect a different foreground window when the
+            # requested/target window is gone — the Agent would act on the
+            # wrong app.
+            result["skipped"] = "window not found"
+            return result
         if found is None:
             hwnd = int(win32gui.GetForegroundWindow() or 0)
             title = str(win32gui.GetWindowText(hwnd) or "")
@@ -85,7 +91,7 @@ def snapshot_window(
             hwnd, title = int(found[0]), str(found[1])
         result["window"] = title
         result["hwnd"] = hwnd
-        if not hwnd or not title:
+        if not hwnd or not title or not bool(win32gui.IsWindow(hwnd)):
             result["skipped"] = "no window"
             return result
         low_title = title.casefold()
@@ -327,4 +333,3 @@ def click_by_name(
         "source": "uia",
         "elapsed": round(time.monotonic() - started, 3),
     }
-
