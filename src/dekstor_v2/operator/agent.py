@@ -413,6 +413,19 @@ class V3Operator:
         title = str(found.get("window") or "")
         if not self._is_office_start(app_kind, title):
             return found
+        # Deterministic: Ctrl+N on Word/Excel start screen creates a blank
+        # document without relying on vision-clicking the tile (alpha.32 live
+        # test: the tile click missed and the planner got distracted by a
+        # SmartScreen dialog).
+        try:
+            log.info("V3 open_app: %s on start screen; opening blank document via Ctrl+N", name)
+            await press_key_in_window("ctrl+n", window=name)
+            await asyncio.sleep(2.0)
+            again = find_window(name)
+            if again is not None and not self._is_office_start(app_kind, again[1]):
+                return {"window": again[1], "hwnd": again[0]}
+        except Exception as exc:
+            log.warning("V3 open_app: Ctrl+N failed for %s: %s", name, exc)
         desc = (
             "плитка «Новый документ» на стартовом экране Word"
             if app_kind == "word"
@@ -535,13 +548,27 @@ class V3Operator:
             await asyncio.sleep(0.8)
         except Exception as exc:
             log.debug("Discord reveal failed: %s", exc)
-        try:
-            located = await cv.locate(icon_desc, window="Discord")
-        except Exception as exc:
+        located = None
+        last_locate_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                located = await cv.locate(icon_desc, window="Discord")
+                break
+            except Exception as exc:
+                last_locate_error = exc
+                if attempt < 2:
+                    # Discord may still be on its loading screen right after
+                    # reveal_window; give it a moment and retry.
+                    log.info("Discord icon locate attempt %d failed (%s); retrying", attempt + 1, exc)
+                    await asyncio.sleep(2.5)
+        if located is None:
             # Window still unavailable: the global hotkey via SendInput may
             # still toggle the mic, but we cannot verify it by pixels.
             hotkey = "ctrl+shift+m" if is_mic else "ctrl+shift+d"
-            log.warning("Discord window unavailable for icon check (%s); sending SendInput %s", exc, hotkey)
+            log.warning(
+                "Discord window unavailable for icon check (%s); sending SendInput %s",
+                last_locate_error, hotkey,
+            )
             await asyncio.to_thread(send_key_combo, hotkey)
             await asyncio.sleep(1.0)
             return {
