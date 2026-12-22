@@ -813,6 +813,10 @@ class SkydiveAgent:
                             overlay.hide_for_capture()
                     if tool_name == "wait_for_window":
                         tool_timeout = 185.0
+                    elif tool_name == "open_app":
+                        # Lesta Game Center can spend ~50-70 s loading/updating
+                        # before its «Играть» button accepts a click.
+                        tool_timeout = 130.0
                     elif tool_name.startswith("discord_"):
                         tool_timeout = 35.0
                     else:

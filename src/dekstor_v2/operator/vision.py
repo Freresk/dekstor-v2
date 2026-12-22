@@ -393,6 +393,259 @@ _KNOWN_APPS: dict[str, tuple[list[str], list[str]]] = {
 }
 
 
+_TANKI_ALIASES = {
+    "мир танков", "mir tankov", "танки", "танк", "tanki", "tanki online",
+    "игра танки", "запусти танки", "world of tanks",
+}
+
+
+def _is_tanki_alias(name: str) -> bool:
+    """True for «Мир танков» requests, but never for the other Lesta game «Most»."""
+    low = (name or "").strip().casefold().replace("ё", "е")
+    if "most" in low or "мост" in low:
+        return False
+    return low in _TANKI_ALIASES
+
+
+def _tanki_game_process_running() -> bool:
+    """Is the real client Tanki.exe running (not the launcher or Most Tanki)?"""
+    try:
+        import psutil
+
+        for proc in psutil.process_iter(["name"]):
+            try:
+                if str(proc.info.get("name") or "").casefold() == "tanki.exe":
+                    return True
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return False
+
+
+def _find_tanki_game_window() -> tuple[int, str] | None:
+    """Find the actual Tanki.exe window, ignoring Chrome tabs and the launcher."""
+    try:
+        import psutil
+        import win32gui
+        import win32process
+
+        found: list[tuple[int, str]] = []
+
+        def _cb(hwnd, _extra):
+            try:
+                if not win32gui.IsWindowVisible(hwnd):
+                    return
+                title = str(win32gui.GetWindowText(hwnd) or "").strip()
+                if not title:
+                    return
+                _tid, pid = win32process.GetWindowThreadProcessId(hwnd)
+                try:
+                    name = str(psutil.Process(pid).name() or "").casefold()
+                except Exception:
+                    return
+                if name == "tanki.exe":
+                    found.append((hwnd, title))
+            except Exception:
+                return
+
+        win32gui.EnumWindows(_cb, None)
+        return found[0] if found else None
+    except Exception:
+        return None
+
+
+async def _close_stale_lesta_launcher() -> None:
+    """Recover from a stuck hidden Lesta Game Center before a fresh Tanki launch.
+
+    Live 22.12: a stale hidden lgc.exe stayed on «Загрузка», was unmovable and
+    ignored clicks; a new instance exited with «Another application instance
+    is running».  When Tanki.exe is not running, terminating the launcher and
+    its helpers gives the proper «Мир танков» shortcut a clean start.
+    """
+    if _tanki_game_process_running():
+        return
+    try:
+        import psutil
+
+        names = {"lgc.exe", "lgc_api.exe", "lgc_renderer_host.exe", "lestaerrormonitor.exe"}
+        victims = []
+        for proc in psutil.process_iter(["name"]):
+            try:
+                if str(proc.info.get("name") or "").casefold() in names:
+                    victims.append(proc)
+            except Exception:
+                continue
+        for proc in victims:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        if victims:
+            try:
+                _gone, alive = psutil.wait_procs(victims, timeout=1.5)
+                for proc in alive:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        if victims:
+            log.info("open_app: closed %d stale Lesta Game Center process(es) before fresh Tanki launch", len(victims))
+            await asyncio.sleep(1.2)
+    except Exception as exc:
+        log.debug("open_app: stale LGC cleanup failed: %s", exc)
+
+
+def _find_lgc_window() -> tuple[int, str] | None:
+    """Return a visible Lesta Game Center window (not hidden/stale tray one)."""
+    try:
+        import psutil
+        import win32gui
+        import win32process
+
+        pids = {
+            p.pid for p in psutil.process_iter(["name"])
+            if str(p.info.get("name") or "").casefold() == "lgc.exe"
+        }
+        if not pids:
+            return None
+        found: list[tuple[int, str]] = []
+
+        def _cb(hwnd, _extra):
+            try:
+                if not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
+                    return
+                title = str(win32gui.GetWindowText(hwnd) or "").strip()
+                if not title or "lesta game center" not in title.casefold():
+                    return
+                _tid, pid = win32process.GetWindowThreadProcessId(hwnd)
+                if pid in pids:
+                    found.append((hwnd, title))
+            except Exception:
+                return
+
+        win32gui.EnumWindows(_cb, None)
+        return found[0] if found else None
+    except Exception:
+        return None
+
+
+async def _open_tanki_game(raw: str, timeout: float = 25.0) -> dict[str, Any]:
+    """Open «Мир танков» reliably: correct shortcut, clean stale LGC, real game window.
+
+    Never return the Lesta Game Center loading window as success, and never
+    select the unrelated Lesta game «Most» (Tanki.Most.exe) for a Tanki request.
+    """
+    started = time.time()
+    existing = await asyncio.to_thread(_find_tanki_game_window)
+    if existing is None and _tanki_game_process_running():
+        deadline = time.time() + 20.0
+        while time.time() < deadline:
+            existing = await asyncio.to_thread(_find_tanki_game_window)
+            if existing is not None:
+                break
+            await asyncio.sleep(0.5)
+    if existing is not None:
+        try:
+            import win32con
+            import win32gui
+
+            win32gui.ShowWindow(existing[0], win32con.SW_RESTORE)
+            win32gui.SetForegroundWindow(existing[0])
+        except Exception:
+            pass
+        return {
+            "name": raw, "window": existing[1], "title": existing[1], "hwnd": existing[0],
+            "already_running": True, "verification": "tanki_window_found",
+            "message": f"Окно «{existing[1]}» уже открыто — показал его.",
+        }
+    # If Lesta Game Center is already visible, it may still be loading/updating
+    # (in the live case it took ~48 s before «Играть» became responsive).
+    # Do NOT kill a live loading launcher and restart it in a loop; just wait
+    # and click Play when it becomes available.  Only a hidden/stale launcher
+    # is closed for a clean start.
+    lgc_win = await asyncio.to_thread(_find_lgc_window)
+    already_loading = lgc_win is not None
+    if already_loading:
+        log.info("open_app: Lesta Game Center already visible; waiting for it instead of restarting")
+    else:
+        await _close_stale_lesta_launcher()
+        shortcuts = DesktopShortcutService()
+        shortcut = shortcuts.find("Мир танков")
+        if shortcut is not None:
+            path_low = str(shortcut.get("path") or "").casefold()
+            if "most" in path_low or "мост" in path_low:
+                shortcut = None
+        if shortcut is not None:
+            log.info("open_app: Tanki via proper shortcut %r", shortcut.get("path"))
+            shortcuts.open(shortcut)
+        else:
+            direct = Path(r"C:\Games\Tanki\lgc_api.exe")
+            if not direct.is_file():
+                raise OperatorVisionError("Ярлык «Мир танков» не найден. Не запускаю Most Tanki/Lesta Game Center вместо игры.")
+            log.info("open_app: Tanki via %s --open", direct)
+            subprocess.Popen([str(direct), "--open"], cwd=str(direct.parent))
+    # Launcher startup + update check + “Играть” can take up to ~1.5 minutes.
+    # Poll for the actual Tanki.exe window AND click «Играть» in LGC when the
+    # button is available (it shows «ИГРАТЬ ЗАГРУЗКА...» while preparing).
+    deadline = time.time() + max(110.0, float(timeout))
+    found: tuple[int, str] | None = None
+    next_click = time.time() + 4.0
+    click_attempts = 0
+    while time.time() < deadline:
+        found = await asyncio.to_thread(_find_tanki_game_window)
+        if found is not None:
+            break
+        if time.time() >= next_click:
+            next_click = time.time() + 4.0
+            try:
+                from .uia import UIAError, click_by_name, snapshot_window
+
+                snap = await asyncio.to_thread(
+                    snapshot_window, "Lesta Game Center",
+                    limit=120, max_depth=12, time_budget=0.8, max_visited=1500,
+                )
+                buttons = [
+                    e for e in (snap.get("elements") or [])
+                    if str(e.get("role") or "") == "button"
+                    and "играть" in str(e.get("name") or "").casefold()
+                ]
+                if buttons:
+                    click_attempts += 1
+                    await asyncio.to_thread(
+                        click_by_name, "Играть", "Lesta Game Center", "button", 1,
+                    )
+                    # One click is normally enough; give the client time to
+                    # start before trying again (avoid a double launch).
+                    next_click = time.time() + 9.0
+                    log.info("open_app: Tanki play button clicked (attempt %d, name=%r)", click_attempts, buttons[0].get("name"))
+            except Exception as exc:
+                log.debug("open_app: Tanki play button not ready: %s", exc)
+        await asyncio.sleep(0.6)
+    if found is None:
+        raise OperatorVisionError(
+            "Игра «Мир танков» не показала окно за отведённое время. "
+            "Lesta Game Center мог зависнуть на «Загрузка» — проверьте его окно и повторите запуск."
+        )
+    elapsed = time.time() - started
+    try:
+        import win32con
+        import win32gui
+
+        win32gui.ShowWindow(found[0], win32con.SW_RESTORE)
+        win32gui.SetForegroundWindow(found[0])
+    except Exception:
+        pass
+    log.info("open_app: Tanki game window %r appeared after %.1fs (play clicks=%d)", found[1], elapsed, click_attempts)
+    return {
+        "name": raw, "window": found[1], "hwnd": found[0], "app": raw,
+        "verification": "tanki_game_window_found", "elapsed": elapsed,
+        "message": f"Окно игры «{found[1]}» появилось через {elapsed:.1f} с.",
+    }
+
+
 async def _launch_via_windows_search(query: str) -> None:
     """Launch via Win → type → Enter (shell/SearchHost context).
 
@@ -418,9 +671,11 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
     if not raw:
         raise OperatorVisionError("Не указано приложение.")
     low0 = raw.casefold().replace("ё", "е")
+    if _is_tanki_alias(raw):
+        return await _open_tanki_game(raw, timeout=timeout)
     aliases: list[str] = []
     for group in (
-        ("мир танков", "lesta", "lesta game center", "most tanki", "танки"),
+        ("lesta", "lesta game center"),
         ("word", "ворд", "microsoft word"),
         ("excel", "эксель", "microsoft excel"),
         ("discord",),
@@ -439,6 +694,8 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
             return {
                 "name": raw,
                 "title": existing[1],
+                "window": existing[1],
+                "hwnd": existing[0],
                 "message": f"Окно «{existing[1]}» уже открыто — показал его.",
                 "already_running": True,
             }

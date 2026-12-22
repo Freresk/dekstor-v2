@@ -9,7 +9,7 @@ def test_release_22_version_and_branding():
     import dekstor_v2
     from dekstor_v2 import constants
 
-    assert dekstor_v2.__version__ == "2.2.0-test.2"
+    assert dekstor_v2.__version__ == "2.2.0-test.4"
     assert constants.APP_NAME == "Dekstor 2.2 Test"
     assert constants.APP_SHORT_NAME == "Dekstor 2.2"
     # Internal identifiers must stay stable to keep existing test config/data.
@@ -100,3 +100,13 @@ def test_agent_stop_phrase_and_active_overlay_request(monkeypatch):
     assert proxy.stop_requested is True and proxy.paused is False
     monkeypatch.setattr(agent_overlay, "_ACTIVE_PROXY", None)
     assert agent_overlay.request_active_overlay_stop() is False
+
+
+def test_tanki_name_resolution_never_selects_most():
+    from dekstor_v2.operator.vision import _is_tanki_alias
+
+    for name in ("Мир танков", "танки", "Tanki", "Tanki Online", "танк"):
+        assert _is_tanki_alias(name) is True, name
+    # «Most Tanki» — другая игра Lesta (Tanki.Most.exe), не «Мир танков».
+    for name in ("Most Tanki", "мост", "Lesta Game Center", "Tanki.Most"):
+        assert _is_tanki_alias(name) is False, name
