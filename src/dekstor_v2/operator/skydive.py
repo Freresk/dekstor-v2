@@ -428,6 +428,12 @@ class SkydiveAgent:
                         break
                     if overlay is not None:
                         overlay.set_status(f"Инструмент: {tool_name}…")
+                        # The overlay sits top-centre and covers game buttons
+                        # such as «В БОЙ» at y≈45; clicks landed on the overlay
+                        # instead of the game.  Hide it while acting (not while
+                        # waiting for a window, so Pause/Stop remain available).
+                        if tool_name != "wait_for_window":
+                            overlay.hide_for_capture()
                     try:
                         if tool_name == "wait_for_window":
                             tool_timeout = 185.0
@@ -444,6 +450,9 @@ class SkydiveAgent:
                     except Exception as exc:
                         ok_tool, tool_message = False, f"ошибка инструмента: {exc}"
                         log.warning("Skydive tool %s failed: %s", tool_name, exc)
+                    finally:
+                        if overlay is not None and tool_name != "wait_for_window":
+                            overlay.show_after_capture()
                     history.append(f"{step}. tool {tool_name} → {str(tool_message)[:220]}")
                     last_message = str(tool_message)
                     if ok_tool and tool_name in {"discord_toggle_mic", "discord_toggle_deafen"}:
@@ -466,6 +475,9 @@ class SkydiveAgent:
                 if await self._paused_or_stopped(overlay):
                     last_message = "Задача остановлена пользователем."
                     break
+                hide_overlay = overlay is not None and act != "wait"
+                if hide_overlay:
+                    overlay.hide_for_capture()
                 try:
                     result = await self._execute(act, action, shot, overlay)
                     success = True
@@ -473,6 +485,9 @@ class SkydiveAgent:
                     result = f"ошибка выполнения: {exc}"
                     success = False
                     log.warning("Skydive step %d execution failed: %s", step, exc)
+                finally:
+                    if hide_overlay:
+                        overlay.show_after_capture()
                 history.append(f"{step}. {summary} → {result}")
                 expected_cursor = cursor_pos()
                 await asyncio.sleep(self._pace(0.45))
@@ -658,6 +673,12 @@ class SkydiveAgent:
             description = str(args.get("description") or args.get("text") or "")[:200]
         elif name in {"press_key"}:
             description = str(args.get("key") or "")
+        elif name == "file_delete":
+            description = f"Удалить в Корзину (восстановимо): {args.get('path') or args.get('file') or args.get('folder') or '?'}"
+        elif name == "file_copy":
+            description = f"Скопировать: {args.get('source') or '?'} → {args.get('destination') or '?'}"
+        elif name == "explorer_open":
+            description = f"Открыть папку в Проводнике: {args.get('path') or args.get('folder') or '?'}"
         window = str(args.get("window") or active or "")
         decision = evaluate_operator_action(name, description=description, window=window)
         if not decision.allowed:
