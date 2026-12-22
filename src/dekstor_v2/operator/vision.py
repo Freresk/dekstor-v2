@@ -435,6 +435,7 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
     low = raw.casefold().replace("ё", "е")
     launch_target = ""
     keywords: list[str] = []
+    note_path: Path | None = None
     known = _KNOWN_APPS.get(low)
     if known is not None:
         for candidate in known[0]:
@@ -452,6 +453,17 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
         if not launch_target:
             raise OperatorVisionError(f"Приложение «{raw}» не найдено на этом ПК.")
         keywords = list(known[1])
+        if low in {"notepad", "блокнот"}:
+            # Windows 11 Notepad restores the user's previous tabs/session —
+            # never let the Agent type into a user's existing file.  Open a
+            # fresh dedicated blank note instead and match its file name.
+            try:
+                note_path = Path(cache_dir()) / f"agent-note-{int(time.time())}.txt"
+                note_path.parent.mkdir(parents=True, exist_ok=True)
+                note_path.write_text("", encoding="utf-8")
+                keywords = [note_path.name, note_path.stem, *keywords]
+            except Exception as exc:
+                log.warning("open_app: could not create fresh note file: %s", exc)
     if not launch_target:
         shortcuts = DesktopShortcutService()
         shortcut = shortcuts.find(raw)
@@ -490,6 +502,8 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
                 # error).  Windows Search launches Office in the normal shell
                 # context — verified clean in alpha.31 live test.
                 await _launch_via_windows_search("Word" if "word" in low or "ворд" in low else "Excel")
+            elif note_path is not None:
+                subprocess.Popen([launch_target, str(note_path)], cwd=str(Path.home()))
             else:
                 subprocess.Popen([launch_target], cwd=str(Path.home()))
         except OSError as exc:
