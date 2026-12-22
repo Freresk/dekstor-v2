@@ -148,6 +148,18 @@ def _title_has_youtube_video(title: str) -> bool:
     return bool(head) and head not in {"youtube", "ютуб", "google chrome"}
 
 
+def _clean_youtube_window_title(title: str) -> str:
+    """Human title for chat: strip «(7)» and «- YouTube - Google Chrome» tails."""
+    raw = str(title or "").strip()
+    value = re.sub(r"^\(\d+\)\s*", "", raw)
+    value = re.sub(
+        r"(?:\s+[-—–]\s+(?:youtube|ютуб|google chrome|яндекс\s+браузер))+?\s*$",
+        "", value, flags=re.IGNORECASE,
+    )
+    value = value.strip(" -—–•")
+    return value or raw
+
+
 def _find_existing_chrome_window(
     exclude_pids: set[int], *, title_hints: tuple[str, ...] = ()
 ) -> tuple[int, str] | None:
@@ -435,6 +447,104 @@ class V3Operator:
             "existing_chrome": True,
         }
 
+    async def _youtube_video_ordinal_scroll(
+        self, index: int, hwnd: int, title: str, word: str
+    ) -> dict[str, Any]:
+        """Find the Nth ordinary YouTube video card by scrolling and counting.
+
+        The 2nd–5th cards are usually visible and are clicked directly.  For
+        the 6th+ card (user report 22.12) we start at the top of the page,
+        ask CloudVision for the visible ordinary video cards in reading
+        order, accumulate them across downward scrolls, and click the Nth
+        card once it becomes visible.  Ads, Shorts and playlists are ignored.
+        """
+        import win32gui
+
+        left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+        # Start from the top of the YouTube page so ordinal counting is stable.
+        # Use keyboard scrolling: in live 22:42 the mouse-wheel SendInput path
+        # from the V3 operator did not move the Chrome page at all, while
+        # keyboard input (Shift+N in the same window) is proven to work.
+        for combo in ("ctrl+home", "home"):
+            await asyncio.to_thread(send_key_combo, combo)
+            await asyncio.sleep(0.5)
+        await asyncio.sleep(1.0)
+        cv = self._get_cloud_vision()
+        # Multi-card coordinate JSON made the cloud VLM return an empty body;
+        # asking only for the titles in reading order works reliably.  We then
+        # locate the chosen title with the normal single-element CloudVision
+        # locate(), which also gives exact screen coordinates.
+        question = (
+            "Перечисли ВСЕ видимые на этом скриншоте YouTube обычные видеокарточки "
+            "в порядке чтения: сверху вниз, слева направо. Не включай рекламу, Shorts, "
+            "плейлисты, баннеры и кнопки. Верни JSON: "
+            '{"cards":["заголовок 1","заголовок 2"]}'
+        )
+        seen_keys: list[str] = []
+        seen_titles: list[str] = []
+        from .vision import _parse_json_object
+
+        for screen in range(9):
+            data: dict[str, Any] = {}
+            # deepseek-flash intermittently returns an empty completion for
+            # this multimodal JSON request (verified standalone: same
+            # screenshot — empty, then valid JSON on a later call).  Retry
+            # enough times instead of failing on two consecutive empties.
+            for attempt in range(5):
+                # Use _ask directly: CloudVision.ask() adds a generic wrapper
+                # that made deepseek-flash return an EMPTY body for this
+                # multi-title prompt (live 22:29–22:36).  The concise prompt
+                # alone returns valid JSON reliably.
+                await asyncio.to_thread(_focus_window_hwnd, hwnd)
+                await asyncio.sleep(0.35)
+                shot = capture_window(title)
+                raw = await cv._ask(shot, question)
+                try:
+                    data = _parse_json_object(raw)
+                    break
+                except Exception as exc:
+                    log.warning("YouTube cards vision parse attempt %d failed: %s (raw=%r)", attempt + 1, exc, str(raw)[:200])
+                    await asyncio.sleep(1.0)
+            else:
+                raise OperatorVisionError("Vision не вернула список видеокарточек YouTube.")
+            cards = data.get("cards") if isinstance(data, dict) else None
+            target_title = ""
+            for card in cards or []:
+                card_title = str(
+                    card.get("title") if isinstance(card, dict) else (card or "")
+                ).strip()
+                if not card_title:
+                    continue
+                key = " ".join(card_title.casefold().split())
+                if key in seen_keys:
+                    continue
+                seen_keys.append(key)
+                seen_titles.append(card_title)
+                if len(seen_keys) == index:
+                    target_title = card_title
+            if target_title:
+                clicked = await self._existing_chrome_click(
+                    f"видеокарточка обычного видео с заголовком «{target_title[:70]}»",
+                    title, hwnd, wait=3.0,
+                )
+                new_title = str(clicked.get("title") or "")
+                if new_title != title and "youtube" in new_title.casefold():
+                    return {
+                        "existing_chrome": True, "method": "cards+scroll",
+                        "index": index, "hwnd": hwnd, "old_title": title,
+                        "title": new_title, "seen_titles": seen_titles[:index],
+                    }
+                raise OperatorVisionError(
+                    f"Нашёл {word} видео, но после клика заголовок ролика не сменился."
+                )
+            # PageDown scrolls roughly one screen; the overlap keeps the card
+            # order continuous between vision snapshots.
+            await asyncio.to_thread(send_key_combo, "pagedown")
+            await asyncio.sleep(1.2)
+        raise OperatorVisionError(
+            f"Не удалось найти {word} видео на странице YouTube после прокрутки."
+        )
+
     def _get_profiles(self) -> AppProfiles:
         if self._profiles is None:
             self._profiles = AppProfiles(automation=self.automation, vision=self.vision)
@@ -648,7 +758,7 @@ class V3Operator:
                 index = int(args.get("index") or 2)
             except (TypeError, ValueError):
                 index = 2
-            index = max(2, min(index, 5))
+            index = max(2, min(index, 10))
             existing_yt = None
             try:
                 existing_yt = await self._find_external_youtube()
@@ -678,7 +788,21 @@ class V3Operator:
                 raise
             except Exception:
                 pass
-            word = {2: "второе", 3: "третье", 4: "четвёртое", 5: "пятое"}.get(index, f"видео №{index}")
+            word = {
+                2: "второе", 3: "третье", 4: "четвёртое", 5: "пятое",
+                6: "шестое", 7: "седьмое", 8: "восьмое", 9: "девятое", 10: "десятое",
+            }.get(index, f"видео №{index}")
+            if index >= 6:
+                # Sixth and later cards are normally below the fold: scroll
+                # down, count visible ordinary video cards with CloudVision,
+                # and click the target in the same Chrome window.
+                found = await self._youtube_video_ordinal_scroll(index, hwnd, title, word)
+                return (
+                    True,
+                    f"{word.capitalize()} видео: «{_clean_youtube_window_title(str(found.get('title') or ''))}».",
+                    dict(found),
+                    "youtube.video_by_index.scroll",
+                )
             if _title_has_youtube_video(title):
                 where = "в вертикальном списке рекомендаций справа от видеоплеера"
             else:
@@ -697,7 +821,7 @@ class V3Operator:
             if nt and nt != title and "youtube" in nt.casefold():
                 return (
                     True,
-                    f"Включил {word} видео в уже открытом YouTube (Chrome): «{nt}».",
+                    f"{word.capitalize()} видео: «{_clean_youtube_window_title(nt)}».",
                     {"existing_chrome": True, "index": index, **clicked},
                     "youtube.video_by_index.existing",
                 )
@@ -757,7 +881,7 @@ class V3Operator:
                 if new_title != title and "youtube" in new_title.casefold():
                     return (
                         True,
-                        f"Включил следующее видео в уже открытом YouTube (Chrome): «{new_title}».",
+                        f"Следующее видео: «{_clean_youtube_window_title(new_title)}».",
                         {
                             "existing_chrome": True, "method": "shift+n",
                             "hwnd": hwnd, "old_title": title, "title": new_title,
@@ -780,7 +904,7 @@ class V3Operator:
                 if nt and nt != title and "youtube" in nt.casefold():
                     return (
                         True,
-                        f"Включил следующее видео в уже открытом YouTube (Chrome): «{nt}».",
+                        f"Следующее видео: «{_clean_youtube_window_title(nt)}».",
                         {"existing_chrome": True, **clicked},
                         "youtube.next_video.existing.vision",
                     )

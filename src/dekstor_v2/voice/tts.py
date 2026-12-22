@@ -92,6 +92,22 @@ def short_action_speech(
         if any(marker in low for marker in ("запрещ", "нельзя", "политик", "нет доступа")):
             return "Действие запрещено."
         return "Не получилось."
+    # Video switches: speak one short phrase, never the video title or the
+    # repeated «YouTube - Google Chrome» window suffix from chat.
+    step_low = [item.casefold() for item in step_list]
+    if (
+        any("youtube_next_video" in item or "youtube.next_video" in item for item in step_low)
+        or low.startswith("следующее видео:")
+    ):
+        return "Следующее видео."
+    if (
+        any("youtube_video_by_index" in item or "youtube.video_by_index" in item for item in step_low)
+        or re.match(
+            r"^(?:второе|третье|четв[её]ртое|пятое|шестое|седьмое|восьмое|девятое|десятое|видео №\d+)\s+видео:",
+            low,
+        )
+    ):
+        return "Видео включено."
     if not value or len(step_list) >= 4:
         return f"Готово. Действий: {len(step_list)}." if len(step_list) >= 4 else "Готово."
     if len(value) > 140:

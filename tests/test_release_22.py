@@ -9,7 +9,7 @@ def test_release_22_version_and_branding():
     import dekstor_v2
     from dekstor_v2 import constants
 
-    assert dekstor_v2.__version__ == "2.2.0-test.5"
+    assert dekstor_v2.__version__ == "2.2.0-test.6"
     assert constants.APP_NAME == "Dekstor 2.2 Test"
     assert constants.APP_SHORT_NAME == "Dekstor 2.2"
     # Internal identifiers must stay stable to keep existing test config/data.
@@ -146,7 +146,28 @@ def test_youtube_ordinal_is_distinct_from_next():
         ("открой второй ролик", 2),
         ("включи 2-е видео на ютубе", 2),
         ("включи третье видео", 3),
+        ("включи шестое видео", 6),
+        ("открой 6-е видео", 6),
+        ("включи десятое видео", 10),
     ):
         cmd = match_instant(phrase)
         assert cmd is not None and cmd.kind == "youtube_video_by_index", phrase
         assert cmd.args.get("index") == number, phrase
+
+
+def test_youtube_chat_and_voice_are_short_without_window_suffix():
+    from dekstor_v2.operator.agent import _clean_youtube_window_title
+    from dekstor_v2.voice.tts import short_action_speech
+
+    assert _clean_youtube_window_title(
+        "(7) ЗАШКВАРНЫЕ ИНСТРУМЕНТЫ ЧТОБЫ ВЫЖИТЬ - YouTube - Google Chrome"
+    ) == "ЗАШКВАРНЫЕ ИНСТРУМЕНТЫ ЧТОБЫ ВЫЖИТЬ"
+    assert _clean_youtube_window_title("(7) Верните мамонта - YouTube - Google Chrome") == "Верните мамонта"
+    assert short_action_speech(
+        "Следующее видео: «ЗАШКВАРНЫЕ ИНСТРУМЕНТЫ ЧТОБЫ ВЫЖИТЬ».",
+        steps=["instant:youtube_next_video"],
+    ) == "Следующее видео."
+    assert short_action_speech(
+        "Шестое видео: «Очень длинное название ролика».",
+        steps=["instant:youtube_video_by_index"],
+    ) == "Видео включено."

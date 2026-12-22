@@ -94,7 +94,10 @@ def match_instant(text: str) -> InstantCommand | None:
     match = re.match(
         r"^(?:(?:включи|включить|открой|открыть|поставь|поставить|переключи|переключить|давай|дай|запусти|запустить)\s+)?"
         r"(?:мне\s+)?(?P<ord>втор\w*|2(?:-?(?:е|ое|ой|ый))?|трет\w*|3(?:-?(?:е|ье|ой|ий))?|"
-        r"четверт\w*|4(?:-?(?:е|ое|ый|ой))?|пят\w*|5(?:-?(?:е|ое|ый|ой))?)"
+        r"четверт\w*|4(?:-?(?:е|ое|ый|ой))?|пят\w*|5(?:-?(?:е|ое|ый|ой))?|"
+        r"шест\w*|6(?:-?(?:е|ое|ой|ый))?|седьм\w*|7(?:-?(?:е|ое|ой|ый))?|"
+        r"восьм\w*|8(?:-?(?:е|ое|ой|ый))?|девят\w*|9(?:-?(?:е|ое|ой|ый))?|"
+        r"десят\w*|10(?:-?(?:е|ое|ой|ый))?)"
         r"\s+(?:видео|видио|ролик)"
         r"(?:\s+(?:на\s+|в\s+)?(?:ютубе?|youtube))?"
         r"(?:\s+в\s+(?:гугл\s+)?хроме)?[.!?]*$",
@@ -108,8 +111,18 @@ def match_instant(text: str) -> InstantCommand | None:
             number = 3
         elif token.startswith("четверт") or token.startswith("4"):
             number = 4
-        else:
+        elif token.startswith("пят") or token.startswith("5"):
             number = 5
+        elif token.startswith("шест") or token.startswith("6"):
+            number = 6
+        elif token.startswith("седьм") or token.startswith("7"):
+            number = 7
+        elif token.startswith("восьм") or token.startswith("8"):
+            number = 8
+        elif token.startswith("девят") or token.startswith("9"):
+            number = 9
+        else:
+            number = 10
         return InstantCommand(
             "youtube_video_by_index", {"index": number},
             f"Включить видео №{number} в текущем списке YouTube",
