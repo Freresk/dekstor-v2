@@ -161,6 +161,16 @@ def is_general_ai_question(text: str) -> bool:
         r"^\s*(?:агент|скайдайв|skydive|agent|навыки|базовый|база|skills)\b", low
     ):
         return False
+    # "напиши стих" is a normal AI writing request, but "напиши в чате /
+    # сообщение / человеку" is a computer action and must go to V3.
+    if re.match(r"^\s*(?:напиши|сочини|придумай)\b", low) and any(
+        word in low
+        for word in (
+            "чат", "сообщени", "вк", "vk", "дискорд", "discord", "телеграм", "telegram",
+            "человек", "контакт", "другу", "подруге", "маме", "папе", "отправ", "кому",
+        )
+    ):
+        return False
     # Explicit computer actions / screen guidance stay with V3.
     if _AI_ACTION_WORDS.search(low):
         return False

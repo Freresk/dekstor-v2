@@ -840,6 +840,8 @@ def test_general_questions_go_to_fast_ai_chat_not_agent():
         "Агент: расскажи про космос",
         "!что такое квантовая физика",
         "что такое Word?",
+        "напиши в открытом чате Dekstor V2 сообщение: проверка связи",
+        "напиши сообщение другу в дискорде",
     ):
         assert not is_general_ai_question(text), text
 
