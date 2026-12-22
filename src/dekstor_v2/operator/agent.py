@@ -14,6 +14,7 @@ from ..constants import cache_dir
 from ..integrations.system.automation import UIAutomationService
 from .browser import BrowserController, BrowserError
 from .desktop_input import send_key_combo
+from .instant import InstantCommand, match_instant
 from .planner import (
     PlanError,
     action_description,
@@ -1198,6 +1199,13 @@ class V3Operator:
         if not text:
             result.message = "Пустая задача для ИИ-оператора."
             return result
+        instant = match_instant(text)
+        if instant is not None:
+            instant_result = await self._run_instant(
+                instant, target=target, confirm=confirm, mode=mode, source=source
+            )
+            if instant_result is not None:
+                return instant_result
         from .skydive import is_chat_only_task, strip_agent_task, strip_base_task
 
         base_task = strip_base_task(text)
@@ -1390,6 +1398,99 @@ class V3Operator:
                 "V3 operator result: success=%s action=%s planner=%s latency_ms=%s message=%r",
                 result.success, result.action, result.planner, result.latency_ms, result.message[:300],
             )
+
+    async def _run_instant(
+        self,
+        instant: InstantCommand,
+        *,
+        target: str = "",
+        confirm: ConfirmCallback | None = None,
+        mode: str = "manage",
+        source: str = "text",
+    ) -> OperatorResult | None:
+        """Execute a short deterministic command without calling a model."""
+        import win32gui
+
+        started = time.perf_counter()
+        kind = instant.kind
+        args = dict(instant.args)
+        summary = instant.summary or kind
+
+        def _result(ok: bool, message: str, action: str, details: dict[str, Any] | None = None) -> OperatorResult:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            log.info("V3 instant %s: ok=%s latency_ms=%s message=%r", action, ok, latency_ms, message[:200])
+            return OperatorResult(
+                success=ok,
+                message=message,
+                steps=[f"instant:{action}"],
+                planner="v3:instant",
+                action=action,
+                details=dict(details or {}),
+                latency_ms=latency_ms,
+            )
+
+        try:
+            if kind == "scroll":
+                from .desktop_input import cursor_pos, send_scroll
+
+                delta = int(args.get("delta") or -6)
+                window_title = ""
+                found = None
+                if target and "dekstor" not in target.casefold():
+                    found = await asyncio.to_thread(find_window, target)
+                if found is not None:
+                    left, top, right, bottom = win32gui.GetWindowRect(found[0])
+                    px, py = (left + right) // 2, (top + bottom) // 2
+                    window_title = found[1]
+                else:
+                    px, py = await asyncio.to_thread(cursor_pos)
+                    root = win32gui.WindowFromPoint((int(px), int(py)))
+                    top_hwnd = win32gui.GetAncestor(root, 2) or root
+                    under = str(win32gui.GetWindowText(top_hwnd) or "")
+                    if "dekstor" in under.casefold():
+                        log.info("V3 instant scroll skipped: pointer is over Dekstor")
+                        return None
+                    window_title = under
+                await asyncio.to_thread(send_scroll, px, py, delta)
+                await asyncio.sleep(0.35)
+                direction = "вниз" if delta < 0 else "вверх"
+                message = f"Прокрутил {direction} в окне «{window_title or 'под курсором'}» без ИИ-планировщика."
+                return _result(True, message, "scroll", {"delta": delta, "window": window_title, "x": px, "y": py})
+
+            if kind == "key":
+                key = str(args.get("key") or "").strip()
+                if not key:
+                    return None
+                window_title = target
+                if not window_title or "dekstor" in window_title.casefold():
+                    window_title = _active_window_title()
+                if not window_title or "dekstor" in window_title.casefold():
+                    return None
+                decision = evaluate_operator_action("press_key", mode=mode, description=key, window=window_title)
+                if not decision.allowed or decision.needs_confirmation:
+                    log.info("V3 instant key %r skipped by policy (%s)", key, decision.reason)
+                    return None
+                found_key = await asyncio.to_thread(find_window, window_title)
+                if found_key is None:
+                    return None
+                await press_key_in_window(key, window=found_key[1])
+                await asyncio.sleep(0.35)
+                return _result(True, f"{summary} — в окне «{found_key[1]}».", "press_key", {"key": key, "window": found_key[1]})
+
+            if kind in {"open_app", "open_url", "browser_search"}:
+                action = {
+                    "open_app": "open_app",
+                    "open_url": "browser_open_url",
+                    "browser_search": "browser_search",
+                }[kind]
+                ok, message, details, _label = await self._execute(action, args, confirm=confirm)
+                if not ok:
+                    return None
+                return _result(True, str(message), action, dict(details))
+        except Exception as exc:
+            log.info("V3 instant %s failed (%s); falling back to Agent", kind, exc)
+            return None
+        return None
 
     async def run_agent(
         self,

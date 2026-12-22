@@ -926,3 +926,23 @@ def test_prompt_injection_floor_cards_and_progress_diff(tmp_path):
     img.save(c)
     assert not _shots_significantly_different(str(a), str(b))
     assert _shots_significantly_different(str(a), str(c))
+
+
+def test_instant_command_matching():
+    from dekstor_v2.operator.instant import match_instant
+
+    scroll = match_instant("прокрути вниз")
+    assert scroll and scroll.kind == "scroll" and scroll.args["delta"] < 0
+    assert match_instant("прокрути вверх на 3").args["delta"] == 3
+    assert match_instant("открой Steam").kind == "open_app"
+    assert match_instant("открой Steam").args["name"] == "Steam"
+    assert match_instant("открой сайт example.com").args["url"] == "https://example.com"
+    yandex = match_instant("найди в яндексе доктор дум")
+    assert yandex and yandex.kind == "browser_search"
+    assert yandex.args["engine"] == "yandex" and yandex.args["query"] == "доктор дум"
+    assert match_instant("найди в поиске доктор дум").args["engine"] == "google"
+    assert match_instant("нажми ctrl+s").args["key"] == "ctrl+s"
+    assert match_instant("следующая вкладка").args["key"] == "ctrl+tab"
+    assert match_instant("открой word создай новый документ") is None
+    assert match_instant("открой мир танков и нажми играть") is None
+    assert match_instant("Агент: открой Steam") is None
