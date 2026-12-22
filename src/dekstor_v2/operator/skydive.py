@@ -811,16 +811,46 @@ class SkydiveAgent:
                         # waiting for a window, so Pause/Stop remain available).
                         if tool_name != "wait_for_window":
                             overlay.hide_for_capture()
+                    if tool_name == "wait_for_window":
+                        tool_timeout = 185.0
+                    elif tool_name.startswith("discord_"):
+                        tool_timeout = 35.0
+                    else:
+                        tool_timeout = 50.0
+                    stop_during_tool = False
                     try:
                         if tool_name == "wait_for_window":
-                            tool_timeout = 185.0
-                        elif tool_name.startswith("discord_"):
-                            tool_timeout = 35.0
+                            # Do not block Stop/Pause for up to 180 s: poll the
+                            # overlay while the tool waits for the window.
+                            task = asyncio.create_task(self.tool_executor(tool_name, tool_args))
+                            deadline = time.monotonic() + tool_timeout
+                            timed_out = False
+                            while not task.done():
+                                if await self._paused_or_stopped(overlay):
+                                    stop_during_tool = True
+                                    task.cancel()
+                                    break
+                                if time.monotonic() >= deadline:
+                                    timed_out = True
+                                    task.cancel()
+                                    break
+                                await asyncio.sleep(0.2)
+                            if stop_during_tool or timed_out:
+                                try:
+                                    await task
+                                except BaseException:
+                                    pass
+                                if stop_during_tool:
+                                    ok_tool, tool_message = False, "Задача остановлена пользователем."
+                                else:
+                                    ok_tool, tool_message = False, f"инструмент «{tool_name}» не ответил вовремя"
+                                    log.warning("Skydive tool %s timed out", tool_name)
+                            else:
+                                ok_tool, tool_message = await task
                         else:
-                            tool_timeout = 50.0
-                        ok_tool, tool_message = await asyncio.wait_for(
-                            self.tool_executor(tool_name, tool_args), timeout=tool_timeout
-                        )
+                            ok_tool, tool_message = await asyncio.wait_for(
+                                self.tool_executor(tool_name, tool_args), timeout=tool_timeout
+                            )
                     except asyncio.TimeoutError:
                         ok_tool, tool_message = False, f"инструмент «{tool_name}» не ответил вовремя"
                         log.warning("Skydive tool %s timed out", tool_name)
@@ -830,6 +860,12 @@ class SkydiveAgent:
                     finally:
                         if overlay is not None and tool_name != "wait_for_window":
                             overlay.show_after_capture()
+                    if stop_during_tool:
+                        last_message = "Задача остановлена пользователем."
+                        terminal_success = False
+                        steps.append("agent:stopped")
+                        log.info("Skydive: stop requested during wait_for_window")
+                        break
                     history.append(f"{step}. tool {tool_name} → {str(tool_message)[:220]}")
                     last_message = str(tool_message)
                     if ok_tool and tool_name in {"discord_toggle_mic", "discord_toggle_deafen"}:
@@ -1321,6 +1357,12 @@ class SkydiveAgent:
         if act == "wait":
             wait_s = float(action.get("seconds") or 1.0)
             wait_s = max(0.2, min(wait_s, 10.0))
-            await asyncio.sleep(wait_s)
+            waited = 0.0
+            while waited < wait_s:
+                if await self._paused_or_stopped(overlay):
+                    return "ожидание прервано пользователем"
+                chunk = min(0.25, wait_s - waited)
+                await asyncio.sleep(max(0.02, chunk))
+                waited += chunk
             return f"подождал {wait_s:g} с"
         raise OperatorVisionError(f"Неизвестное действие агента: {act}")

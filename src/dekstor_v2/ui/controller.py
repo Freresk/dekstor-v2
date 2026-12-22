@@ -381,9 +381,35 @@ class AppController(QObject):
     # ------------------------------------------------------------------
     # Text routing and AI streaming
     # ------------------------------------------------------------------
+    @staticmethod
+    def _is_agent_stop_phrase(text: str) -> bool:
+        return bool(re.fullmatch(
+            r"\s*(?:стоп|остановись|останови|остановить|прекрати|хватит|отмена|отмени|stop)\s*[.!?]*\s*",
+            str(text or ""), flags=re.IGNORECASE,
+        ))
+
+    def _try_stop_agent(self, text: str) -> bool:
+        """Stop the running Agent from chat/voice/cancel/VK without waiting for a tool."""
+        if not AppController._is_agent_stop_phrase(text):
+            return False
+        try:
+            from .agent_overlay import request_active_overlay_stop
+        except Exception:
+            return False
+        if not request_active_overlay_stop():
+            return False
+        log.info("Agent stop requested by user: %r", text)
+        try:
+            self.window.add_feed("Останавливаю Агента…", True)
+        except Exception:
+            pass
+        return True
+
     def submit_text(self, text: str, source: str = "text") -> None:
         text = (text or "").strip()
         if not text or self._shutting_down:
+            return
+        if AppController._try_stop_agent(self, text):
             return
         if self._is_screen_question(text):
             self.submit_screen_question(text)
@@ -850,6 +876,13 @@ class AppController(QObject):
     def cancel_current(self) -> None:
         """Cancel uploads/streaming/TTS and the current microphone recording."""
         self._ai_cancel.set()
+        try:
+            from .agent_overlay import request_active_overlay_stop
+
+            if request_active_overlay_stop():
+                log.info("Agent stop requested from cancel button")
+        except Exception:
+            pass
         if self._ptt_busy:
             self.ctx.stt.stop()
         if self.ctx.tts is not None:
@@ -1209,7 +1242,11 @@ class AppController(QObject):
     # ------------------------------------------------------------------
     def submit_command_text(self, text: str) -> None:
         text = (text or "").strip()
-        if not text or self._command_processing or self._shutting_down:
+        if not text or self._shutting_down:
+            return
+        if AppController._try_stop_agent(self, text):
+            return
+        if self._command_processing:
             return
         if self._is_screen_question(text):
             log.info("Screen question from command channel: %r", text)
@@ -2009,6 +2046,11 @@ class AppController(QObject):
         """Execute a remote command or AI message. Returns text or RemoteReply."""
         if self._shutting_down:
             return "Dekstor завершает работу."
+        if AppController._try_stop_agent(
+            self,
+            str(getattr(command, "text", "") or (command if isinstance(command, str) else ""))
+        ):
+            return "Останавливаю Агента."
         if self._processing or self._ai_busy or self._command_processing:
             return "Dekstor сейчас выполняет другую команду. Повторите через несколько секунд."
         if isinstance(command, RemoteCommand):

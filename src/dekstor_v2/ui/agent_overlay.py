@@ -215,7 +215,15 @@ class AgentOverlayProxy:
         self._overlay.showRequested.emit()
 
     def close(self) -> None:
+        global _ACTIVE_PROXY
+        if _ACTIVE_PROXY is self:
+            _ACTIVE_PROXY = None
         self._overlay.closeRequested.emit()
+
+    def request_stop(self) -> None:
+        self.stop_requested = True
+        self.paused = False
+        self.pause_auto = False
 
     def set_paused(self, paused: bool, reason: str = "", *, auto: bool = False) -> None:
         self.paused = bool(paused)
@@ -405,6 +413,7 @@ class _OverlayDispatcher(QObject):
 
 
 _DISPATCHER: _OverlayDispatcher | None = None
+_ACTIVE_PROXY: AgentOverlayProxy | None = None
 
 
 def install_overlay_dispatcher() -> None:
@@ -418,6 +427,22 @@ def install_overlay_dispatcher() -> None:
 
 def create_agent_overlay(task: str) -> AgentOverlayProxy | None:
     """Worker-thread safe: create the overlay on the GUI thread."""
+    global _ACTIVE_PROXY
     if _DISPATCHER is None:
         return None
-    return _DISPATCHER.create(task)
+    proxy = _DISPATCHER.create(task)
+    if proxy is not None:
+        _ACTIVE_PROXY = proxy
+    return proxy
+
+
+def request_active_overlay_stop() -> bool:
+    """Ask the currently running Agent overlay to stop (GUI/worker/remote thread)."""
+    proxy = _ACTIVE_PROXY
+    if proxy is None:
+        return False
+    try:
+        proxy.request_stop()
+        return True
+    except Exception:
+        return False

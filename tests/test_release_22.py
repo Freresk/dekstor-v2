@@ -9,7 +9,7 @@ def test_release_22_version_and_branding():
     import dekstor_v2
     from dekstor_v2 import constants
 
-    assert dekstor_v2.__version__ == "2.2.0-test.1"
+    assert dekstor_v2.__version__ == "2.2.0-test.2"
     assert constants.APP_NAME == "Dekstor 2.2 Test"
     assert constants.APP_SHORT_NAME == "Dekstor 2.2"
     # Internal identifiers must stay stable to keep existing test config/data.
@@ -73,3 +73,30 @@ def test_pick_ollama_model_and_skydive_adapter():
     asyncio.run(scenario())
     assert fake.calls[0][0] == "image_blocks"
     assert fake.calls[1][1]["model"] == "gemma4:e2b"
+
+
+def test_agent_stop_phrase_and_active_overlay_request(monkeypatch):
+    from dekstor_v2.ui import agent_overlay
+    from dekstor_v2.ui.controller import AppController
+
+    assert AppController._is_agent_stop_phrase("стоп")
+    assert AppController._is_agent_stop_phrase("Остановись!")
+    assert AppController._is_agent_stop_phrase("отмена")
+    assert not AppController._is_agent_stop_phrase("стоп что-то ещё")
+
+    class FakeProxy:
+        stop_requested = False
+        paused = True
+        pause_auto = True
+
+        def request_stop(self):
+            self.stop_requested = True
+            self.paused = False
+            self.pause_auto = False
+
+    proxy = FakeProxy()
+    monkeypatch.setattr(agent_overlay, "_ACTIVE_PROXY", proxy)
+    assert agent_overlay.request_active_overlay_stop() is True
+    assert proxy.stop_requested is True and proxy.paused is False
+    monkeypatch.setattr(agent_overlay, "_ACTIVE_PROXY", None)
+    assert agent_overlay.request_active_overlay_stop() is False

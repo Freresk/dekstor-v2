@@ -1335,3 +1335,76 @@ def test_simple_click_auto_finish_and_repeat_click_limit(monkeypatch):
     )
     assert data2["success"] is False
     assert "agent:repeat_click_limit" in data2["steps"]
+
+
+def test_stop_interrupts_wait_for_window(monkeypatch):
+    import asyncio
+    import json
+    import time
+    from types import SimpleNamespace
+
+    from dekstor_v2.operator import skydive as sk
+    import dekstor_v2.ui.agent_overlay as overlay_module
+
+    class FakeOverlay:
+        def __init__(self):
+            self.stop_requested = False
+            self.paused = False
+            self.pause_auto = False
+            self.statuses = []
+
+        def set_status(self, text):
+            self.statuses.append(text)
+
+        def hide_for_capture(self):
+            pass
+
+        def show_after_capture(self):
+            pass
+
+        def close(self):
+            pass
+
+    overlay = FakeOverlay()
+    monkeypatch.setattr(overlay_module, "create_agent_overlay", lambda task: overlay)
+    shot = SimpleNamespace(path="fake-shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Рабочий стол")
+    monkeypatch.setattr(sk, "cursor_pos", lambda: (0, 0))
+
+    class WaitLLM:
+        def __init__(self):
+            self.calls = 0
+
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return json.dumps({"action": "tool", "name": "wait_for_window",
+                                   "args": {"window": "Никогда не появится", "timeout": 120}})
+            return '{"action":"done","summary":"ok"}'
+
+    async def tool_executor(name, args):
+        await asyncio.sleep(30)
+        return True, "window appeared"
+
+    llm = WaitLLM()
+    agent = sk.SkydiveAgent(
+        llm, show_overlay=True, tool_executor=tool_executor, max_steps=4,
+    )
+
+    async def scenario():
+        task = asyncio.create_task(agent.run("жди окно"))
+        await asyncio.sleep(0.6)
+        overlay.stop_requested = True
+        started = time.monotonic()
+        data = await asyncio.wait_for(task, timeout=5)
+        return data, time.monotonic() - started
+
+    data, elapsed = asyncio.run(scenario())
+    assert data["success"] is False
+    assert "остановлена" in data["message"].casefold()
+    assert "agent:stopped" in data["steps"]
+    assert elapsed < 3.0 and llm.calls == 1
