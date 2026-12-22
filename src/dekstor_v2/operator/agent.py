@@ -346,6 +346,11 @@ class V3Operator:
             found = await press_key_in_window(key, window=window)
             message = f"Нажал {key} в окне «{found.get('window') or window}»."
             return True, message, dict(found), "key.press"
+        if action == "save_file":
+            path = str(args.get("path") or args.get("file") or args.get("filename") or "").strip()
+            window = str(args.get("window") or "").strip() or _active_window_title()
+            saved = await self._save_office_file(path, window)
+            return True, str(saved.get("message")), dict(saved), "file.save"
         if action == "open_app":
             name = str(args.get("name") or "").strip()
             if not name:
@@ -457,6 +462,53 @@ class V3Operator:
             log.warning("V3 open_app: Enter fallback failed for %s: %s", name, exc)
         log.warning("V3 open_app: новый документ %s не открылся (окно осталось «%s»)", name, title)
         return found
+
+    async def _save_office_file(self, path: str, window: str = "") -> dict[str, Any]:
+        """Save the active Word/Excel document via F12 + full path + Enter.
+
+        The UI-driven Save As flow was fragile (tips, location lists, wrong
+        button coordinates; alpha.36 test exhausted 12 steps without saving).
+        F12 opens Save As; the filename field accepts a full path.
+        """
+        from .desktop_input import send_key_combo, send_unicode_text
+
+        raw = str(path or "").strip().strip('"')
+        if not raw:
+            raise OperatorVisionError("Не указан путь для сохранения.")
+        target = Path(raw).expanduser()
+        if not target.is_absolute():
+            target = Path.home() / "Desktop" / target
+        active = window or _active_window_title()
+        low = (active or "").casefold()
+        is_excel = any(key in low for key in ("excel", "эксель", "книга"))
+        allowed_suffix = {".docx", ".doc", ".xlsx", ".xls", ".rtf", ".txt"}
+        if target.suffix.casefold() not in allowed_suffix:
+            target = target.with_suffix(".xlsx" if is_excel else ".docx")
+        if target.exists():
+            target = target.with_name(f"{target.stem}-{int(time.time())}{target.suffix}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        app = "Excel" if is_excel else "Word"
+        log.info("V3 save_file: saving to %r via F12 in %s", str(target), app)
+        await press_key_in_window("f12", window=app)
+        await asyncio.sleep(1.8)
+        await asyncio.to_thread(send_key_combo, "ctrl+a")
+        await asyncio.sleep(0.2)
+        await asyncio.to_thread(send_unicode_text, str(target))
+        await asyncio.sleep(0.5)
+        await asyncio.to_thread(send_key_combo, "enter")
+        await asyncio.sleep(2.5)
+        if not (target.exists() and target.stat().st_size > 0):
+            await asyncio.to_thread(send_key_combo, "enter")
+            await asyncio.sleep(2.0)
+        if not (target.exists() and target.stat().st_size > 0):
+            raise OperatorVisionError(
+                f"Файл не сохранился по пути {target} — проверьте диалог «Сохранить как»."
+            )
+        return {
+            "path": str(target),
+            "size": target.stat().st_size,
+            "message": f"Сохранил документ: {target}.",
+        }
 
     async def _discord_toggle_by_mouse(self, kind: str, state: str) -> dict[str, Any]:
         """Toggle Discord mic/deafen by clicking the icon (mouse), not a hotkey.

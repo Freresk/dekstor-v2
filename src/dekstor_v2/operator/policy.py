@@ -34,6 +34,7 @@ SKILL_CLASSES: dict[str, ActionClass] = {
     "type_text": ActionClass.REVERSIBLE,
     "press_key": ActionClass.REVERSIBLE,
     "open_app": ActionClass.REVERSIBLE,
+    "save_file": ActionClass.REVERSIBLE,
     "screenshot": ActionClass.READ,
     # Future/riskier skills must be listed as CONFIRM and implemented with a
     # confirmation callback; unknown actions are always FORBIDDEN.

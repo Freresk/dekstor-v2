@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "3.0.0-alpha.36"
+__version__ = "3.0.0-alpha.37"
 __app_name__ = "Dekstor V3 Test"
 __author__ = "Dekstor"
 

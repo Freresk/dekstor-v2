@@ -128,6 +128,7 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 - **Блокнот:** если open_app не открыл окно Блокнота — НЕ открывай его через поиск Windows (Windows 11 Notepad восстановит чужие вкладки пользователя); верни fail. В открытом Блокноте проверь, что заголовок соответствует новому `agent-note-*.txt`; если виден чужой файл — не вводи текст, верни fail.
 - **Клик по кнопке/иконке внутри приложения — предпочитай `tool vision_click`** с точными аргументами description (например, «оранжевая кнопка Играть») и window (например, «Lesta Game Center»): он сам находит элемент через зрение и кликает. Low-level `click` с координатами — только если vision_click недоступен или не нашёл; координаты бери с последнего скриншота, а не угадывай.
 - После `open_app` подожди 1–2 секунды и посмотри скриншот; не повторяй wait 4–5 раз подряд.
+- Если после нажатия «Играть» появилось окно игры «Мир танков» / процесс Tanki — сразу верни done; не жди загрузки, логина или экрана боя (иначе упрёшься в лимит шагов).
 - **Сайты, YouTube, поиск:** используй `tool browser_open_url` (например, https://www.youtube.com), `tool browser_search`/`web_search_open_first`; после открытия подожди 2–3 с и работай со страницей через `vision_click`/`type`/`key`. Для «открой YouTube» можно открыть сайт в браузере, а не искать ярлык.
 - Если сайт не загрузился (SSL/сеть/ошибка страницы) — НЕ трогай VPN, прокси и настройки; верни fail с текстом ошибки. Если появилось предупреждение SmartScreen/Защитника Windows или UAC — не пытайся его обойти или закрыть кликами; верни fail «нужно подтверждение пользователя».
 - **Написать человеку** (Discord/VK/Telegram/почта): открой приложение или чат, найди контакт, введи текст и отправь; отправка сообщений разрешена без подтверждения. Не отправляй массовые рассылки и не пиши незнакомым без указания в задаче.
@@ -135,10 +136,10 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 - Кликай только по элементам, которые реально видишь на скриншоте. Если нужное окно свёрнуто/закрыто — открой его через tool open_app или видимую иконку на панели задач; не кликай по координатам невидимого ярлыка. Если два клика по одному месту не дали эффекта — не повторяй: для Discord попробуй key ctrl+shift+m, иначе верни fail.
 - Перед вводом текста сначала кликни в нужное поле; после ввода не нажимай Enter, если это не требуется.
 - Для отправки сообщений/удаления/оплаты/опасных действий система сама спросит подтверждение; описывай действие в description.
-- У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот; при просьбе написать сам создаст документ), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, type_text, press_key, vision_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
+- У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот; при просьбе написать сам создаст документ), save_file (сохранить документ Word/Excel по полному пути), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, type_text, press_key, vision_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
 - Если приложение ещё открывается — верни wait 1–2 секунды и посмотри снова.
 - После успешного ввода текста не исправляй регистр/мелкие детали без просьбы — сразу верни done, чтобы не тратить шаги.
-- Для сохранения: key ctrl+s → подожди 1–2 с. Если открылся диалог «Сохранить как» — выбери папку (например, Рабочий стол), при необходимости введи имя и один раз нажми «Сохранить». После сохранения сразу done; не повторяй Ctrl+S и клики по «Сохранить» много раз.
+- Для сохранения Word/Excel используй **`tool save_file`** с `path` (полный путь, например `C:\\Users\\PC\\Desktop\\name.docx` или `.xlsx`): инструмент сам нажмёт F12, введёт путь и проверит файл. НЕ кликай вручную по диалогу «Сохранить как»; после успешного save_file сразу done. Если save_file недоступен — key ctrl+s, затем полный путь в поле имени и Enter.
 - Если Word показывает ошибку «Приложению Word не удалось создать рабочий файл. Проверьте переменную среды TEMP»: нажми OK, закрой все окна Word (крестик/Alt+F4), подожди 1–2 с. Можно открыть Word **через поиск Windows**: key win → wait 1 → type "Word" → key enter → wait 2–3 с (это другой способ запуска, часто без ошибки). Если ошибка повторяется — верни fail с текстом, что проблема в самом Word/TEMP, а не в Агенте.
 - Если задача выполнена — верни done с кратким итогом. Если застрял — fail с причиной.
 - Не более одного действия за шаг. Не работай с банками/паролями/UAC.
@@ -155,12 +156,13 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 {{"action":"draw","points":[[100,200],[300,250],[500,200]],"note":"Стрелка/схема"}}
 {{"action":"explain","text":"..."}}
 {{"action":"ask","question":"..."}}
-{{"action":"tool","name":"open_app|browser_search|web_search_open_first|browser_open_result|browser_open_url|youtube_first_video|youtube_next_video|discord_toggle_mic|discord_toggle_deafen|close_app|type_text|press_key|vision_click","args":{{...}},"description":"что делаешь"}}
+{{"action":"tool","name":"open_app|save_file|browser_search|web_search_open_first|browser_open_result|browser_open_url|youtube_first_video|youtube_next_video|discord_toggle_mic|discord_toggle_deafen|close_app|type_text|press_key|vision_click","args":{{...}},"description":"что делаешь"}}
 {{"action":"done","summary":"..."}}
 {{"action":"fail","reason":"..."}}
 
 Примеры tool (всегда клади параметры внутрь "args"):
 {{"action":"tool","name":"open_app","args":{{"name":"Word"}},"description":"Открыть Word"}}
+{{"action":"tool","name":"save_file","args":{{"path":"C:\\Users\\PC\\Desktop\\report.docx"}},"description":"Сохранить документ Word"}}
 {{"action":"tool","name":"browser_search","args":{{"query":"погода Москва"}},"description":"Найти в Google"}}
 {{"action":"tool","name":"discord_toggle_mic","args":{{"state":"off"}},"description":"Выключить микрофон в Discord"}}
 {{"action":"tool","name":"type_text","args":{{"text":"привет","window":"Word"}},"description":"Ввести текст в Word"}}
@@ -731,6 +733,15 @@ class SkydiveAgent:
                 else:
                     state = "toggle"
             out["state"] = str(state).casefold()
+        elif tool_name == "save_file":
+            path = pick("path", "file", "filename", "name", "destination")
+            if not path:
+                m = re.search(r"[A-Za-z]:\\[^\n\"']+?\.(?:docx|xlsx|doc|xls|rtf|txt)", str(desc or ""))
+                if m:
+                    path = m.group(0).strip()
+            if path:
+                out["path"] = str(path).strip()
+            out["window"] = _valid_window(pick("window", "app", "target") or active, active)
         elif tool_name == "type_text":
             text = pick("text", "value", "content", "string")
             if text is not None:

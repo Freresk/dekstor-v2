@@ -82,6 +82,8 @@ def test_discord_mic_icon_click_has_no_confirmation():
     assert not evaluate_operator_action("press_key", description="ctrl+s", window="Word").needs_confirmation
     assert evaluate_operator_action("press_key", description="alt+tab", window="Word").allowed
     assert evaluate_operator_action("vision_click", description="кнопка Сохранить как").allowed
+    assert evaluate_operator_action("save_file").allowed
+    assert not evaluate_operator_action("save_file").needs_confirmation
     assert not evaluate_operator_action(
         "vision_click", mode="recommend", description="иконка микрофона"
     ).allowed
