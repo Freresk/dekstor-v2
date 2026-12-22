@@ -117,20 +117,34 @@ def _valid_window(candidate: Any, active: str) -> str:
 def _shots_significantly_different(path_a: str, path_b: str) -> bool:
     """True when two full-screen shots differ in more than tiny noise.
 
-    Downscaled pixel comparison ignores a ticking clock/caret but notices a
-    new dialog/button/screen; used for the progress guard borrowed from
-    DeskDive/OpenSky.
+    Live finding (alpha.55): a 192x108 comparison with a 0.2% threshold missed
+    a changed window title and a label change in a small 460px window
+    (11 changed pixels = 0.05%), so ProgressGuard falsely reported "no
+    visible change" and the completion guard rejected a real success.
+    Now compare at 480x270 after cropping the Windows taskbar (clock/notifications
+    are not task progress); a tiny but real UI change (about 20+ changed pixels)
+    is detected, while pure taskbar updates are ignored.
     """
     try:
         from PIL import Image, ImageChops
 
-        a = Image.open(path_a).convert("RGB").resize((192, 108))
-        b = Image.open(path_b).convert("RGB").resize((192, 108))
+        size = (480, 270)
+
+        def _load(path: str):
+            image = Image.open(path).convert("RGB")
+            # Ignore the bottom taskbar strip (clock, tray icons, notifications).
+            cut = min(80, max(0, image.height // 8))
+            if cut:
+                image = image.crop((0, 0, image.width, image.height - cut))
+            return image.resize(size)
+
+        a = _load(path_a)
+        b = _load(path_b)
         diff = ImageChops.difference(a, b).convert("L")
         hist = diff.histogram()
-        total = 192 * 108
-        changed = sum(hist[14:])
-        return changed / max(1, total) > 0.002
+        total = size[0] * size[1]
+        changed = sum(hist[18:])
+        return changed / max(1, total) > 0.00015
     except Exception:
         # If comparison itself failed, never block a working task.
         return True
@@ -577,6 +591,21 @@ class SkydiveAgent:
                     terminal_success = True
                     break
 
+                if act == "done" and ineffective_streak > 0 and last_action_label:
+                    # localdive: completion only after a visible change.  The
+                    # model may not claim success right after an action whose
+                    # screenshot was unchanged (e.g. Enter on a button that
+                    # did nothing).  Let it re-check / wait / try another way.
+                    last_message = (
+                        f"Не могу подтвердить результат: после «{last_action_label}» экран не изменился. "
+                        "Проверь ещё раз, подожди загрузку или выбери другое действие."
+                    )
+                    history.append(f"{step}. done отклонён → {last_message[:160]}")
+                    steps.append("agent:done_without_change")
+                    log.info("Skydive: done rejected after no visible change (streak=%d)", ineffective_streak)
+                    await asyncio.sleep(self._pace(0.25))
+                    continue
+
                 if act in {"done", "fail", "point", "explain", "ask", "draw"}:
                     if act == "done":
                         last_message = str(action.get("summary") or "Готово.").strip() or "Готово."
@@ -754,6 +783,12 @@ class SkydiveAgent:
                 if act != "wait":
                     last_action_shot = str(shot.path)
                     last_action_label = summary
+                    awaiting_progress = True
+                elif last_action_shot:
+                    # After a wait, compare the current screen against the same
+                    # baseline as the last real action: a loading screen may
+                    # have appeared (clear no-progress/click block), or nothing
+                    # changed (count another ineffective action, up to 3).
                     awaiting_progress = True
                 last_click_sig = low_click_sig
                 hide_overlay = overlay is not None and act != "wait"

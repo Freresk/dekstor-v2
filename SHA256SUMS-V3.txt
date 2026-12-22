@@ -1,1 +1,1 @@
-b4b088eac3bfda76e8b1e57698d24d1b72843b1a9863182898edb14b0c99e47a  DekstorV3Test-Setup-3.0.0-alpha.54.exe
+5a0c2b426bd6ebdf2781200a4257e16743843ba9b3144f1aad62b5bbc8d3d0c0  DekstorV3Test-Setup-3.0.0-alpha.56.exe

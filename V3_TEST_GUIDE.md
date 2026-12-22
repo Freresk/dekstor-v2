@@ -1,6 +1,6 @@
 # Dekstor V3 Test — руководство тестовой версии
 
-Версия: **3.0.0-alpha.54**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
+Версия: **3.0.0-alpha.56**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
 
 ## Что уже есть в этой alpha
 
@@ -253,6 +253,14 @@
   - **alpha.53 — живой повтор private_capture (Medium):** активен `Dekstor V3 Test`, target `UIA Probe Window`; в логе `Skydive private capture: window='UIA Probe Window' (active='Dekstor V3 Test', target='UIA Probe Window')`; Агент выбрал `tool uia_click` по кнопке Test UIA (1302,695), заголовок стал «UIA Probe Window - clicked», success 4.1 с, steps `agent:tool`, `agent:done`. То есть private-режим снимает именно окно-цель, а не чат/весь экран. 48 тестов.
   - Живые тесты шли при idle >15 мин; после возвращения пользователя (YouTube, idle 27 с) UI-действия прекращены, тестовые окна закрыты, конфиг восстановлен (`mode=manage`, `private_capture=false`), V3 остановлена. Живой тест UIA в реальном Проводнике/Word/Steam, focus/repeat-guard и app notes в реальном Агенте остаются на следующий раз.
 - **alpha.54 — наблюдаемость контекста для живых проверок:** в каждом шаге Skydive логируется `Skydive context: app_note=<key|-> helper_hints=<N>` — видно, что локальная памятка приложения и подсказки decision-помощника реально попали в планирование. Полный набор тестов: **143 collected, exit 0** (из них 48 операторских). Это подготовка к живым проверкам app notes/decision и focus/repeat-guard; функциональность alpha.52 не менялась.
+- **alpha.54/55 — живые проверки (пользователь отошёл на ~20 мин):**
+  - **Реальный Проводник (UIA + app notes + decision):** открыт `C:\Users\PC\Downloads\V3UiaTest` (Alpha.txt, Beta.txt). Команда «нажми на файл Alpha.txt в окне V3UiaTest». В логе: `Skydive context: app_note=explorer helper_hints=1`; Агент использовал в т.ч. `tool uia_click` → `V3 uia_click: 'Alpha' in 'V3UiaTest — проводник' → role=listitem (1070,252)`; затем edit/ESC; финально success=True за 74.8 с (10 действий; было несколько неудачных vision_click — UIA сработал не с первого шага). Итог: файл выделен, статус «Выбран 1 элемент: 10 байт». **UIA реального приложения, app note и подсказки decision подтверждены в Medium.**
+  - **UIA No-op (проверка цели):** кнопка No-op нажата через `uia_click` (button, 1498,695) за 5.6 с; Агент вернул done. Это выявило, что при отсутствии видимого эффекта (или только фокусной рамке) модель может преждевременно заявить успех.
+  - **Focus guard / Enter:** «просто нажми enter» при активном Dekstor → Агент сам сфокусировал окно `vision_click` и отправил `key enter`; guard не потребовался; в логе `no visible change after клавиши: enter (1/3)`, но модель всё равно вернула done → success True. **Найден пробел: завершение без видимого изменения.**
+  - **alpha.55 — исправление:** если последнее реальное действие не изменило экран (`ineffective_streak > 0`), `done` отклоняется (`agent:done_without_change`): «Не могу подтвердить результат… Проверь ещё раз, подожди загрузку или выбери другое действие». После `wait` экран перепроверяется относительно той же базы: изменение сбрасывает no-progress/блокировку клика, отсутствие изменения учитывается как ещё один безрезультатный шаг (до 3). Тест: `test_skydive_done_rejected_without_visible_change`; 49 операторских тестов. Живой повтор Enter — после сборки alpha.55.
+  - **alpha.55 live — подтверждение и новый баг:** «просто нажми enter» → Enter **сработал** (заголовок стал «UIA Probe Window - clicked»), но прогресс-детектор этого не увидел и записал `no visible change after клавиши: enter (1/3)`; затем `uia_click` по уже нажатой кнопке не изменил экран; `done` был отклонён (`Skydive: done rejected after no visible change (streak=2)`, `agent:done_without_change`), после чего ProgressGuard остановил задачу success=False. Гард завершения сработал, но обнаружилась **ложная «нет изменений»**: старый порог 0.2% на 192×108 не замечал смену заголовка/надписи в маленьком окне.
+  - **alpha.56 — исправление детектора изменений:** сравнение теперь 480×270, нижняя полоса taskbar (до 80 px: часы/трей) исключается, порог >0.015% изменённых пикселей (яркость >18). Живой кейс alpha.55: 63 изменённых пикселя (0.049%) — теперь изменение видно; taskbar-обновления игнорируются. Тесты: `test_progress_diff_detects_small_real_change_but_ignores_taskbar`, `test_skydive_done_rejected_without_visible_change`; 50 операторских тестов. Живой повтор Enter — после сборки alpha.56.
+  - **alpha.56 — живой повтор focus guard (Medium):** активен Dekstor, команда «просто нажми enter». Агент сначала попытался low-level `key enter` — **focus guard сработал**: `Skydive focus guard: Ввод отменён: фокус изменился (план для «Dekstor V3 Test», сейчас «Dekstor V3 Test»)`, step `agent:focus_changed`. Затем модель попробовала vision_click по собственному окну (запрещено), после чего использовала `tool press_key` для окна `UIA Probe Window` — Enter отправлен в целевое окно; финал success=True, steps `['agent:key','agent:focus_changed','agent:tool','agent:tool','agent:done']`, 17.5 с. **Focus guard и восстановление через инструмент с фокусом проверены вживую.** После тестов: V3 и тестовое окно закрыты, конфиг `mode=manage/private=false`, тестовые папки в Downloads удалены, пользовательские окна не трогались.
 - Автотесты: **112 passed** (полный прогон после исправлений alpha.8).
 - Вживую:
   - DeepSeek-планировщик корректно определяет действия: `web_search_open_first`, `browser_search`, `browser_open_result`, `discord_toggle_mic off`, `youtube_first_video`, `tanks_launch_play`, `chat`, `unsupported` для выключения ПК.
@@ -289,6 +297,6 @@
 ## Файлы
 
 - План: `V3_TEST_VERSION_PLAN.md`.
-- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.54.exe`.
+- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.56.exe`.
 - Лог: `<папка установки>\data\logs\dekstor.log` (текущая тестовая установка — `.v3install\data\logs\dekstor.log`).
 - Конфиг: `<папка установки>\data\config.json`.

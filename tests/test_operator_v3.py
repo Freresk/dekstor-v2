@@ -1189,3 +1189,56 @@ def test_app_notes_decision_helper_and_prompt_injection(monkeypatch, tmp_path):
     data = asyncio.run(agent.run("нажми Сохранить"))
     assert data["success"] is True
     assert "ПАМЯТКА-ТЕСТ" in captured["text"]
+
+
+def test_skydive_done_rejected_without_visible_change(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from dekstor_v2.operator import skydive as sk
+
+    actions = [
+        {"action": "key", "keys": "enter", "description": "нажать enter"},
+        {"action": "done", "summary": "готово"},
+    ]
+
+    class SeqDeepSeek:
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            return json.dumps(actions.pop(0) if actions else {"action": "done", "summary": "готово"})
+
+    shot = SimpleNamespace(path="fake-shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Блокнот")
+    monkeypatch.setattr(sk, "cursor_pos", lambda: (0, 0))
+    monkeypatch.setattr(sk, "send_key_combo", lambda *a, **k: None)
+    monkeypatch.setattr(sk, "_shots_significantly_different", lambda a, b: False)
+    agent = sk.SkydiveAgent(SeqDeepSeek(), max_steps=3, show_overlay=False, action_speed="fast")
+    data = asyncio.run(agent.run("нажми enter"))
+    assert data["success"] is False
+    assert "agent:done_without_change" in data["steps"]
+
+
+def test_progress_diff_detects_small_real_change_but_ignores_taskbar(tmp_path):
+    from PIL import Image, ImageDraw
+
+    from dekstor_v2.operator.skydive import _shots_significantly_different
+
+    base = Image.new("RGB", (1920, 1080), (20, 20, 20))
+    a = tmp_path / "a.png"
+    base.save(a)
+    b_img = base.copy()
+    ImageDraw.Draw(b_img).rectangle((100, 100, 130, 130), fill=(240, 240, 240))
+    b = tmp_path / "b.png"
+    b_img.save(b)
+    assert _shots_significantly_different(str(a), str(b)) is True
+
+    c_img = base.copy()
+    ImageDraw.Draw(c_img).rectangle((1700, 1040, 1900, 1075), fill=(255, 255, 255))
+    c = tmp_path / "c.png"
+    c_img.save(c)
+    assert _shots_significantly_different(str(a), str(c)) is False
+    assert _shots_significantly_different(str(a), str(a)) is False
