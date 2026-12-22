@@ -128,18 +128,21 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 - **Блокнот:** если open_app не открыл окно Блокнота — НЕ открывай его через поиск Windows (Windows 11 Notepad восстановит чужие вкладки пользователя); верни fail. В открытом Блокноте проверь, что заголовок соответствует новому `agent-note-*.txt`; если виден чужой файл — не вводи текст, верни fail.
 - **Клик по кнопке/иконке внутри приложения — предпочитай `tool vision_click`** с точными аргументами description (например, «оранжевая кнопка Играть») и window (например, «Lesta Game Center»): он сам находит элемент через зрение и кликает. Low-level `click` с координатами — только если vision_click недоступен или не нашёл; координаты бери с последнего скриншота, а не угадывай.
 - После `open_app` подожди 1–2 секунды и посмотри скриншот; не повторяй wait 4–5 раз подряд.
-- Если после нажатия «Играть» появилось окно игры «Мир танков» / процесс Tanki — сразу верни done; не жди загрузки, логина или экрана боя (иначе упрёшься в лимит шагов).
+- Если пользователь просил только запустить игру и после нажатия «Играть» появилось окно игры «Мир танков» / процесс Tanki — сразу верни done. Если же он прямо просит **дождаться загрузки и нажать «В бой»** — продолжай: используй `tool wait_for_window` с window «Мир танков» (timeout до 180 с), затем при необходимости `wait` по 3–10 с и смотри скриншоты, пока не появится кнопка «В бой»; нажми её через `vision_click` с window «Мир танков». Ожидание (`wait`) НЕ расходует лимит шагов; не сдавайся из-за долгой загрузки, пока не истечёт общий лимит времени.
 - **Сайты, YouTube, поиск:** используй `tool browser_open_url`, `tool browser_search`/`web_search_open_first`, `tool browser_open_result`, `tool youtube_first_video`; после открытия подожди 2–3 с и работай со страницей через `vision_click`/`type`/`key`. Для «открой YouTube» можно открыть сайт в браузере, а не искать ярлык.
-- **Браузерные инструменты работают в отдельном управляемом окне Chrome** (оно поднимается на передний план после каждого перехода). Если на фоне видно другое окно Chrome пользователя (например, его YouTube), это НЕ текущая страница задачи: не кликай по нему, не делай по нему выводов и не закрывай его.
+- **Браузер по умолчанию работает в уже открытом окне Chrome пользователя**: `browser_search`/`browser_open_url` открывают новую вкладку в нём (без нового окна). Отдельное управляемое окно Chrome открывается только если Chrome не запущен или как запасной вариант. Всегда работай с тем окном, куда перешёл инструмент; не путай его с другими окнами Chrome и не закрывай чужие вкладки.
+- **Яндекс:** если пользователь просит «в Яндексе / Яндекс.Поиске», передавай `engine: "yandex"` или скажи «в яндексе» в description — поиск пойдёт через yandex.ru. Обычный поиск — двигатель из настроек (web_engine).
 - **Первое видео YouTube:** для «открой … 1 видео / первое видео» используй `tool youtube_first_video` один раз. Инструмент сам откроет главную, а если лента пуста — тренды/поиск; при успехе сразу верни done. Не кликай превью вручную и не переходи на поиск «новости» сам.
 - **Первая ссылка выдачи:** если в управляемом Chrome уже открыта выдача Google/Яндекс и пользователь просит «открой первую/третью ссылку», используй `tool browser_open_result` с index=1/3 (не vision_click и не повторный поиск). Если инструмент вернул ошибку — тогда повтори `browser_search` или `web_search_open_first`.
 - Если сайт не загрузился (SSL/сеть/ошибка страницы) — НЕ трогай VPN, прокси и настройки; верни fail с текстом ошибки. Если появилось предупреждение SmartScreen/Защитника Windows или UAC — не пытайся его обойти или закрыть кликами; верни fail «нужно подтверждение пользователя».
 - **Написать человеку** (Discord/VK/Telegram/почта): открой приложение или чат, найди контакт, введи текст и отправь; отправка сообщений разрешена без подтверждения. Не отправляй массовые рассылки и не пиши незнакомым без указания в задаче.
+- **Проводник и файлы:** работай в Проводнике через `open_app` name «Проводник» или `tool explorer_open` с path. `tool file_list` path — посмотреть содержимое папки; `tool file_copy` с source и destination — копировать/вставить (если destination — папка, копия ляжет внутрь; при совпадении имени получит « (копия)»). `tool file_delete` path — удалить **только с подтверждением пользователя** (объект уходит в Корзину, это восстановимо); НЕ нажимай удаление через vision_click/клавишу Delete. Не трогай системные/защищённые папки (Windows, Program Files, AppData, DSH-воркспейс, установка V3).
+- **Steam:** запускай/показывай через `tool open_app` name «Steam»; в окне Steam работай через `vision_click` (например «Библиотека», «Играть»).
 - **Запрещено (необратимое):** оплата/перевод/покупки, ввод банковских данных и паролей, удаление файлов/сообщений, установка/удаление программ, сброс/очистка, форматирование, выключение/перезагрузка ПК, изменение безопасности/прав, UAC/regedit/терминал. Если задача требует такого — верни fail с объяснением, не пытайся обойти.
 - Кликай только по элементам, которые реально видишь на скриншоте. Если нужное окно свёрнуто/закрыто — открой его через tool open_app или видимую иконку на панели задач; не кликай по координатам невидимого ярлыка. Если два клика по одному месту не дали эффекта — не повторяй: для Discord попробуй key ctrl+shift+m, иначе верни fail.
 - Перед вводом текста сначала кликни в нужное поле; после ввода не нажимай Enter, если это не требуется.
 - Для отправки сообщений/удаления/оплаты/опасных действий система сама спросит подтверждение; описывай действие в description.
-- У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот; при просьбе написать сам создаст документ), save_file (сохранить документ Word/Excel по полному пути), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, type_text, press_key, vision_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
+- У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот/Проводник/Steam; при просьбе написать сам создаст документ), save_file (сохранить документ Word/Excel по полному пути), wait_for_window (ждать появления окна/игры до 180 с, не расходуя лимит шагов), explorer_open, file_list, file_copy, file_delete (с подтверждением, в Корзину), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, type_text, press_key, vision_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
 - Если приложение ещё открывается — верни wait 1–2 секунды и посмотри снова.
 - После успешного ввода текста не исправляй регистр/мелкие детали без просьбы — сразу верни done, чтобы не тратить шаги.
 - Для сохранения Word/Excel используй **`tool save_file`** с `path` (полный путь, например `C:\\Users\\PC\\OneDrive\\Desktop\\name.docx` или `.xlsx` — это видимый рабочий стол на этом ПК; старый `C:\\Users\\PC\\Desktop` инструмент сам перенаправит): инструмент сам нажмёт F12, введёт путь и проверит файл. НЕ кликай вручную по диалогу «Сохранить как»; после успешного save_file сразу done. Если save_file недоступен — key ctrl+s, затем полный путь в поле имени и Enter.
@@ -160,7 +163,7 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 {{"action":"draw","points":[[100,200],[300,250],[500,200]],"note":"Стрелка/схема"}}
 {{"action":"explain","text":"..."}}
 {{"action":"ask","question":"..."}}
-{{"action":"tool","name":"open_app|save_file|browser_search|web_search_open_first|browser_open_result|browser_open_url|youtube_first_video|youtube_next_video|discord_toggle_mic|discord_toggle_deafen|close_app|type_text|press_key|vision_click","args":{{...}},"description":"что делаешь"}}
+{{"action":"tool","name":"open_app|save_file|wait_for_window|explorer_open|file_list|file_copy|file_delete|browser_search|web_search_open_first|browser_open_result|browser_open_url|youtube_first_video|youtube_next_video|discord_toggle_mic|discord_toggle_deafen|close_app|type_text|press_key|vision_click","args":{{...}},"description":"что делаешь"}}
 {{"action":"done","summary":"..."}}
 {{"action":"fail","reason":"..."}}
 
@@ -276,8 +279,12 @@ class SkydiveAgent:
         last_message = ""
         success = False
         terminal_success: bool | None = None
+        actions_used = 0
         try:
-            for step in range(1, self.max_steps + 1):
+            # Low-level wait actions do not consume the action budget, so a
+            # slowly loading game can be awaited for minutes (the overall
+            # max_seconds still applies).
+            for step in range(1, self.max_steps * 8 + 1):
                 if time.monotonic() - started > self.max_seconds:
                     last_message = "Остановился: превышено время задачи."
                     break
@@ -299,7 +306,7 @@ class SkydiveAgent:
                     history.append("Пользователь вмешался в управление; пересматриваю экран.")
                     continue
                 if overlay is not None:
-                    overlay.set_status(f"Шаг {step}/{self.max_steps}: смотрю экран…")
+                    overlay.set_status(f"Шаг {min(step, self.max_steps)}/{self.max_steps}: смотрю экран…")
                     overlay.hide_for_capture()
                 await asyncio.sleep(0.05)
                 shot = await asyncio.to_thread(capture_full_screen)
@@ -307,7 +314,7 @@ class SkydiveAgent:
                     overlay.show_after_capture()
                 active = active_window_title()
                 if overlay is not None:
-                    overlay.set_status(f"Шаг {step}/{self.max_steps}: думаю…")
+                    overlay.set_status(f"Шаг {min(step, self.max_steps)}/{self.max_steps}: думаю…")
                 try:
                     action = await self._plan(task, shot, history, active, target, task_extras)
                 except Exception as exc:
@@ -323,6 +330,11 @@ class SkydiveAgent:
                     "hotkey": "key",
                     "finish": "done",
                 }.get(act, act)
+                if act != "wait":
+                    actions_used += 1
+                    if actions_used > self.max_steps:
+                        last_message = "Достигнут лимит шагов — задача не завершена."
+                        break
                 summary = self._describe(act, action)
                 steps.append(f"agent:{act}")
                 log.info("Skydive step %d/%d: %s (%s)", step, self.max_steps, act, summary)
@@ -417,7 +429,12 @@ class SkydiveAgent:
                     if overlay is not None:
                         overlay.set_status(f"Инструмент: {tool_name}…")
                     try:
-                        tool_timeout = 35.0 if tool_name.startswith("discord_") else 50.0
+                        if tool_name == "wait_for_window":
+                            tool_timeout = 185.0
+                        elif tool_name.startswith("discord_"):
+                            tool_timeout = 35.0
+                        else:
+                            tool_timeout = 50.0
                         ok_tool, tool_message = await asyncio.wait_for(
                             self.tool_executor(tool_name, tool_args), timeout=tool_timeout
                         )
@@ -713,8 +730,8 @@ class SkydiveAgent:
                 query = desc
             if query:
                 out["query"] = str(query)
-            if not out.get("engine"):
-                out["engine"] = "google"
+            if not out.get("engine") and ("яндекс" in low_desc or "yandex" in low_desc):
+                out["engine"] = "yandex"
         elif tool_name == "browser_open_url":
             url = pick("url", "href", "link")
             if not url:
@@ -746,6 +763,28 @@ class SkydiveAgent:
             if path:
                 out["path"] = str(path).strip()
             out["window"] = _valid_window(pick("window", "app", "target") or active, active)
+        elif tool_name == "wait_for_window":
+            # The window does not exist yet — do NOT validate it with
+            # _valid_window (that would replace it with the current window).
+            title = pick("window", "title", "name", "target")
+            if not title:
+                title = desc
+            if title:
+                out["window"] = str(title).strip()
+            timeout = pick("timeout", "timeout_seconds", "seconds")
+            if timeout is not None:
+                out["timeout"] = timeout
+        elif tool_name == "file_copy":
+            src = pick("source", "src", "from", "path", "file")
+            dst = pick("destination", "dest", "to", "target", "folder")
+            if src is not None:
+                out["source"] = str(src).strip()
+            if dst is not None:
+                out["destination"] = str(dst).strip()
+        elif tool_name in {"file_delete", "file_list", "explorer_open"}:
+            path = pick("path", "file", "folder", "target", "name")
+            if path is not None:
+                out["path"] = str(path).strip()
         elif tool_name == "type_text":
             text = pick("text", "value", "content", "string")
             if text is not None:

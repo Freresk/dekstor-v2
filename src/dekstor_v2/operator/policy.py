@@ -35,6 +35,13 @@ SKILL_CLASSES: dict[str, ActionClass] = {
     "press_key": ActionClass.REVERSIBLE,
     "open_app": ActionClass.REVERSIBLE,
     "save_file": ActionClass.REVERSIBLE,
+    "wait_for_window": ActionClass.READ,
+    "file_list": ActionClass.READ,
+    "explorer_open": ActionClass.REVERSIBLE,
+    "file_copy": ActionClass.REVERSIBLE,
+    # The user explicitly asked (2026-12-22) to allow deleting files only
+    # with a confirmation; the implementation moves them to the Recycle Bin.
+    "file_delete": ActionClass.CONFIRM,
     "screenshot": ActionClass.READ,
     # Future/riskier skills must be listed as CONFIRM and implemented with a
     # confirmation callback; unknown actions are always FORBIDDEN.

@@ -864,3 +864,41 @@ def test_browser_followup_routing_helpers():
     assert _wants_youtube_first_video("открой браузер гугл хром зайди в ютуб и открой 1 видио")
     assert _wants_youtube_first_video("включи первое видео на YouTube")
     assert not _wants_youtube_first_video("открой YouTube")
+
+
+def test_wait_for_window_tool_keeps_nonexistent_title():
+    from dekstor_v2.operator.skydive import SkydiveAgent
+
+    agent = SkydiveAgent(None, max_steps=12, max_seconds=180)
+    out = agent._normalize_tool_args(
+        "wait_for_window",
+        {"window": "Мир танков", "timeout": 120},
+        {"description": "дождаться окна игры"},
+        "Dekstor V3 Test",
+    )
+    assert out["window"] == "Мир танков"
+    assert out["timeout"] == 120
+    assert evaluate_operator_action("wait_for_window").allowed
+
+
+def test_file_tools_policy_and_paths():
+    from pathlib import Path
+
+    from dekstor_v2.operator.agent import OperatorVisionError, _safe_user_path
+
+    decision = evaluate_operator_action("file_delete", description="удалить файл")
+    assert decision.allowed and decision.needs_confirmation
+    assert evaluate_operator_action("file_copy").allowed
+    assert not evaluate_operator_action("file_copy").needs_confirmation
+    assert _safe_user_path(str(Path.home() / "Downloads" / "x.txt")).name == "x.txt"
+    for blocked in (
+        r"C:\Windows\win.ini",
+        str(Path.home() / "AppData" / "Local" / "x.txt"),
+        r"C:\Users\PC\Documents\deepseek-harness\default-workspace\x.txt",
+    ):
+        try:
+            _safe_user_path(blocked)
+        except OperatorVisionError:
+            pass
+        else:
+            raise AssertionError(f"path should be blocked: {blocked}")

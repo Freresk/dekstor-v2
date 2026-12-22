@@ -383,6 +383,13 @@ _KNOWN_APPS: dict[str, tuple[list[str], list[str]]] = {
     ),
     "notepad": (["notepad.exe"], ["блокнот", "notepad"]),
     "блокнот": (["notepad.exe"], ["блокнот", "notepad"]),
+    "steam": (
+        [r"C:\Program Files (x86)\Steam\steam.exe", r"C:\Program Files\Steam\steam.exe"],
+        ["steam"],
+    ),
+    "проводник": ([r"C:\Windows\explorer.exe"], ["проводник", "explorer", "file explorer"]),
+    "explorer": ([r"C:\Windows\explorer.exe"], ["проводник", "explorer", "file explorer"]),
+    "file explorer": ([r"C:\Windows\explorer.exe"], ["проводник", "explorer", "file explorer"]),
 }
 
 
@@ -418,6 +425,8 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
         ("excel", "эксель", "microsoft excel"),
         ("discord",),
         ("notepad", "блокнот"),
+        ("steam",),
+        ("проводник", "explorer", "file explorer", "файловый менеджер"),
     ):
         if any(part in low0 for part in group):
             aliases.extend(part for part in group if part not in aliases)

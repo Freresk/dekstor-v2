@@ -136,6 +136,128 @@ def _wants_youtube_first_video(text: str) -> bool:
     return bool(re.search(r"(?:перв|1(?!\d)|одно|одно[её]|одну|одно[йе])", low))
 
 
+def _find_existing_chrome_window(exclude_pids: set[int]) -> tuple[int, str] | None:
+    """Find a visible Chrome/Yandex Browser window not owned by our browser."""
+    try:
+        import win32gui
+        import win32process
+    except Exception:
+        return None
+    matches: list[tuple[int, str, bool, int, bool]] = []
+    try:
+        foreground = int(win32gui.GetForegroundWindow() or 0)
+    except Exception:
+        foreground = 0
+
+    def _callback(hwnd: int, _extra: Any) -> None:
+        try:
+            if not win32gui.IsWindowVisible(hwnd):
+                return
+            title = str(win32gui.GetWindowText(hwnd) or "").strip()
+            low = title.casefold()
+            if not title or "dekstor" in low or "skydive" in low:
+                return
+            if not any(key in low for key in ("google chrome", "yandex browser", "яндекс.браузер", "yandex —", "yandex -")):
+                return
+            _thread, pid = win32process.GetWindowThreadProcessId(hwnd)
+            if int(pid) in exclude_pids:
+                return
+            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+            area = max(0, right - left) * max(0, bottom - top)
+            iconic = bool(win32gui.IsIconic(hwnd))
+            # A minimized window reports a tiny (-32000,-32000) rect; it is
+            # still a valid existing Chrome window (real test: user's Chrome
+            # was minimized and our helper skipped it, opening a new window).
+            if not iconic and area < 20000:
+                return
+            matches.append((int(hwnd), title, iconic, area, int(hwnd) == foreground))
+        except Exception:
+            return
+
+    win32gui.EnumWindows(_callback, None)
+    if not matches:
+        return None
+    matches.sort(key=lambda item: (1 if item[2] else 0, 0 if item[4] else 1, -item[3]))
+    return matches[0][0], matches[0][1]
+
+
+def _focus_window_hwnd(hwnd: int) -> None:
+    try:
+        import win32con
+        import win32gui
+
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+        try:
+            win32gui.BringWindowToTop(hwnd)
+        except Exception:
+            pass
+        try:
+            win32gui.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+    except Exception:
+        log.debug("focus existing Chrome failed", exc_info=True)
+
+
+def _safe_user_path(raw: str) -> Path:
+    """Resolve a path and restrict file operations to the user's own folders."""
+    import os
+
+    text = os.path.expandvars(str(raw or "").strip().strip('"'))
+    if not text:
+        raise OperatorVisionError("Не указан путь к файлу/папке.")
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = Path.home() / path
+    resolved = path.resolve()
+    home = Path.home().resolve()
+    try:
+        resolved.relative_to(home)
+    except ValueError as exc:
+        raise OperatorVisionError("Файловые операции разрешены только внутри папки пользователя.") from exc
+    low = str(resolved).casefold()
+    blocked = (
+        "\\appdata\\", "\\.ssh", "\\.gnupg", "\\deepseek-harness\\",
+        "\\.v3install", "\\programs\\dekstorv3test", "\\documents\\deepseek",
+    )
+    if any(part in low for part in blocked) or resolved == home:
+        raise OperatorVisionError("Эта папка защищена от файловых операций ИИ.")
+    return resolved
+
+
+def _recycle_path(path: Path) -> None:
+    """Delete a file/folder to the Windows Recycle Bin (recoverable)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", wintypes.HWND),
+            ("wFunc", wintypes.UINT),
+            ("pFrom", wintypes.LPCWSTR),
+            ("pTo", wintypes.LPCWSTR),
+            ("fFlags", wintypes.WORD),
+            ("fAnyOperationsAborted", wintypes.BOOL),
+            ("hNameMappings", ctypes.c_void_p),
+            ("lpszProgressTitle", wintypes.LPCWSTR),
+        ]
+
+    source = ctypes.create_unicode_buffer(str(path) + "\0", len(str(path)) + 2)
+    op = SHFILEOPSTRUCTW()
+    op.hwnd = None
+    op.wFunc = 3  # FO_DELETE
+    op.pFrom = ctypes.cast(source, wintypes.LPCWSTR)
+    op.pTo = None
+    # FOF_ALLOWUNDO (recycle) + FOF_NOCONFIRMATION (our own UI confirmation
+    # already happened) + FOF_SILENT + FOF_NOERRORUI
+    op.fFlags = 0x40 | 0x10 | 0x4 | 0x400
+    result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if result != 0 or op.fAnyOperationsAborted:
+        raise OperatorVisionError(f"Не удалось переместить в Корзину (код {result}).")
+
+
 class V3Operator:
     """Single-brain operator for the experimental V3 build.
 
@@ -163,6 +285,7 @@ class V3Operator:
         self.vision = vision
         self.automation = automation or UIAutomationService()
         self._browser = browser
+        self._external_chrome_search: dict[str, Any] | None = None
         self._profiles: AppProfiles | None = None
         self._closed = False
 
@@ -182,6 +305,95 @@ class V3Operator:
         else:
             self._browser.engine = getattr(self._operator_config(), "web_engine", self._browser.engine)
         return self._browser
+
+    async def _find_external_chrome(self) -> tuple[int, str] | None:
+        exclude: set[int] = set()
+        if self._browser is not None:
+            proc = getattr(self._browser, "_proc", None)
+            if proc is not None:
+                try:
+                    exclude.add(int(proc.pid))
+                except Exception:
+                    pass
+        return await asyncio.to_thread(_find_existing_chrome_window, exclude)
+
+    def _effective_engine(self, engine: str = "") -> str:
+        goal = (self._goal or "").casefold()
+        if "яндекс" in goal or "yandex" in goal:
+            return "yandex"
+        return str(engine or getattr(self._operator_config(), "web_engine", "google") or "google")
+
+    @staticmethod
+    def _search_url(query: str, engine: str) -> str:
+        from urllib.parse import quote_plus
+
+        if engine.casefold().startswith("yandex"):
+            return "https://yandex.ru/search/?text=" + quote_plus(query)
+        return "https://www.google.com/search?q=" + quote_plus(query) + "&hl=ru&num=10"
+
+    async def _existing_chrome_navigate(self, url: str, *, wait: float = 2.6) -> dict[str, Any] | None:
+        """Open a URL in a new tab of the user's already-open Chrome window."""
+        found = await self._find_external_chrome()
+        if found is None:
+            return None
+        from .desktop_input import send_key_combo, send_unicode_text
+
+        hwnd, title = found
+        await asyncio.to_thread(_focus_window_hwnd, hwnd)
+        await asyncio.sleep(0.5)
+        try:
+            import win32gui
+
+            if int(win32gui.GetForegroundWindow() or 0) != int(hwnd):
+                # Windows may deny SetForegroundWindow for a background
+                # process; reveal_window uses the same path as open_app.
+                restored = await asyncio.to_thread(reveal_window, title)
+                await asyncio.sleep(0.5)
+                if restored is not None:
+                    hwnd, title = restored
+            if int(win32gui.GetForegroundWindow() or 0) != int(hwnd):
+                log.warning("Existing Chrome window %r is not foreground; using managed browser", title)
+                return None
+        except Exception:
+            pass
+        await asyncio.to_thread(send_key_combo, "ctrl+t")
+        await asyncio.sleep(0.7)
+        await asyncio.to_thread(send_key_combo, "ctrl+l")
+        await asyncio.sleep(0.25)
+        await asyncio.to_thread(send_unicode_text, url)
+        await asyncio.sleep(0.35)
+        await asyncio.to_thread(send_key_combo, "enter")
+        await asyncio.sleep(wait)
+        try:
+            import win32gui
+
+            new_title = str(win32gui.GetWindowText(hwnd) or title)
+        except Exception:
+            new_title = title
+        log.info("V3 existing Chrome navigate: %s → %r", url, new_title[:120])
+        return {"hwnd": hwnd, "title": new_title, "old_title": title, "url": url, "existing_chrome": True}
+
+    async def _existing_chrome_click(self, description: str, title: str, hwnd: int, *, wait: float = 2.8) -> dict[str, Any]:
+        cv = self._get_cloud_vision()
+        located = await cv.locate(description, window=title)
+        clicked = await cv.click_located(located)
+        await asyncio.sleep(wait)
+        try:
+            import win32gui
+
+            new_title = str(win32gui.GetWindowText(hwnd) or title)
+        except Exception:
+            new_title = title
+        return {
+            "found": True,
+            "x": clicked.get("x"),
+            "y": clicked.get("y"),
+            "label": clicked.get("label"),
+            "title": new_title,
+            "old_title": title,
+            "hwnd": hwnd,
+            "existing_chrome": True,
+        }
 
     def _get_profiles(self) -> AppProfiles:
         if self._profiles is None:
@@ -241,7 +453,29 @@ class V3Operator:
         engine = str(getattr(op, "web_engine", "google") or "google")
         if action == "browser_search":
             query = str(args.get("query") or "").strip()
-            found = await self._get_browser().search(query, str(args.get("engine") or engine))
+            selected_engine = self._effective_engine(str(args.get("engine") or ""))
+            # Prefer the user's already-open Chrome window: no new browser
+            # window, no fresh profile.  The user asked for this explicitly
+            # (2026-12-22).
+            try:
+                external = await self._existing_chrome_navigate(self._search_url(query, selected_engine), wait=2.4)
+            except Exception as exc:
+                external = None
+                log.warning("Existing Chrome search failed (%s); using managed browser", exc)
+            if external is not None:
+                self._external_chrome_search = {
+                    "query": query,
+                    "engine": selected_engine,
+                    "window": external["title"],
+                    "hwnd": external["hwnd"],
+                }
+                return (
+                    True,
+                    f"Поиск: «{query}» — выполнен в уже открытом окне Chrome, страница выдачи открыта ({selected_engine}).",
+                    {"query": query, "engine": selected_engine, "existing_chrome": True, "url": external["url"]},
+                    "browser.search.existing",
+                )
+            found = await self._get_browser().search(query, selected_engine)
             count = int(found.get("results_count") or 0)
             message = (
                 f"Поиск: «{query}». Найдено результатов: {count}. "
@@ -251,7 +485,29 @@ class V3Operator:
             return True, message, details, "browser.search"
         if action == "web_search_open_first":
             query = str(args.get("query") or "").strip()
-            found = await self._get_browser().search_open_first(query, str(args.get("engine") or engine))
+            selected_engine = self._effective_engine(str(args.get("engine") or ""))
+            try:
+                external = await self._existing_chrome_navigate(self._search_url(query, selected_engine), wait=2.4)
+            except Exception as exc:
+                external = None
+                log.warning("Existing Chrome search failed (%s); using managed browser", exc)
+            if external is not None:
+                try:
+                    clicked = await self._existing_chrome_click(
+                        "первая органическая ссылка результата поиска (заголовок первого результата, не реклама)",
+                        external["title"],
+                        external["hwnd"],
+                    )
+                    if clicked.get("title") != external["title"]:
+                        self._external_chrome_search = None
+                        message = (
+                            f"Нашёл и открыл первый результат в уже открытом окне Chrome: "
+                            f"«{clicked.get('title')}» — {selected_engine}."
+                        )
+                        return True, message, {"query": query, "existing_chrome": True, **clicked}, "browser.search_open_first.existing"
+                except Exception as exc:
+                    log.warning("Existing Chrome first-result click failed (%s); using managed browser", exc)
+            found = await self._get_browser().search_open_first(query, selected_engine)
             message = (
                 f"Нашёл и открыл первый результат: «{found.get('result_title') or found.get('title')}» — "
                 f"{found.get('url')}"
@@ -268,6 +524,19 @@ class V3Operator:
                 raise BrowserError("Не указан URL.")
             if not url.casefold().startswith(("http://", "https://")):
                 url = "https://" + url
+            try:
+                external = await self._existing_chrome_navigate(url, wait=2.6)
+            except Exception as exc:
+                external = None
+                log.warning("Existing Chrome navigate failed (%s); using managed browser", exc)
+            if external is not None:
+                self._external_chrome_search = None
+                return (
+                    True,
+                    f"Открыл в уже открытом окне Chrome: «{external['title']}» — {url}",
+                    dict(external),
+                    "browser.open_url.existing",
+                )
             browser = self._get_browser()
             await browser.navigate(url)
             info = await browser._page_info()
@@ -280,6 +549,54 @@ class V3Operator:
                 "browser.open_url",
             )
         if action == "youtube_first_video":
+            try:
+                home = await self._existing_chrome_navigate("https://www.youtube.com/", wait=3.0)
+            except Exception as exc:
+                home = None
+                log.warning("Existing Chrome YouTube failed (%s); using managed browser", exc)
+            if home is not None:
+                self._external_chrome_search = None
+                for desc, wait in (
+                    ("первое большое видео (превью) на главной странице YouTube", 3.2),
+                ):
+                    try:
+                        clicked = await self._existing_chrome_click(desc, home["title"], home["hwnd"], wait=wait)
+                        new_title = str(clicked.get("title") or "")
+                        if new_title and new_title != home["title"] and "youtube" in new_title.casefold():
+                            return (
+                                True,
+                                f"Открыл первое видео на YouTube в уже открытом окне Chrome: «{new_title}».",
+                                {"existing_chrome": True, "title": new_title, **clicked},
+                                "youtube.first_video.existing",
+                            )
+                    except Exception as exc:
+                        log.warning("Existing Chrome YouTube click failed (%s); trying results page", exc)
+                try:
+                    results_page = await self._existing_chrome_navigate(
+                        "https://www.youtube.com/results?search_query=%D0%BD%D0%BE%D0%B2%D0%BE%D1%81%D1%82%D0%B8",
+                        wait=2.6,
+                    )
+                except Exception as exc:
+                    results_page = None
+                    log.warning("Existing Chrome YouTube results failed (%s)", exc)
+                if results_page is not None:
+                    try:
+                        clicked = await self._existing_chrome_click(
+                            "первое видео в результатах поиска YouTube (первая карточка с превью)",
+                            results_page["title"],
+                            results_page["hwnd"],
+                            wait=3.5,
+                        )
+                        new_title = str(clicked.get("title") or "")
+                        if new_title and new_title != results_page["title"] and "youtube" in new_title.casefold():
+                            return (
+                                True,
+                                f"Открыл первое видео на YouTube в уже открытом окне Chrome: «{new_title}».",
+                                {"existing_chrome": True, "title": new_title, **clicked},
+                                "youtube.first_video.existing",
+                            )
+                    except Exception as exc:
+                        log.warning("Existing Chrome YouTube results click failed (%s); using managed browser", exc)
             found = await self._get_browser().youtube_first_video()
             message = f"Открыл первое видео на YouTube: «{found.get('video_title') or found.get('title')}» — {found.get('url')}"
             return True, message, dict(found), "youtube.first_video"
@@ -414,6 +731,95 @@ class V3Operator:
             window = str(args.get("window") or "").strip() or _active_window_title()
             saved = await self._save_office_file(path, window)
             return True, str(saved.get("message")), dict(saved), "file.save"
+        if action == "wait_for_window":
+            title = str(args.get("window") or args.get("title") or args.get("name") or "").strip()
+            if not title:
+                raise OperatorVisionError("Не указано название окна для ожидания.")
+            try:
+                timeout = float(args.get("timeout") or args.get("timeout_seconds") or 90.0)
+            except (TypeError, ValueError):
+                timeout = 90.0
+            timeout = max(5.0, min(timeout, 180.0))
+            started = time.monotonic()
+            found = None
+            while time.monotonic() - started < timeout:
+                found = await asyncio.to_thread(find_window, title)
+                if found is not None:
+                    break
+                await asyncio.sleep(1.0)
+            if found is None:
+                raise OperatorVisionError(f"Окно «{title}» не появилось за {int(timeout)} с.")
+            elapsed = time.monotonic() - started
+            message = f"Окно «{found[1]}» появилось через {elapsed:.1f} с."
+            log.info("V3 wait_for_window: %r → %r after %.1fs", title, found[1], elapsed)
+            return True, message, {"window": found[1], "hwnd": found[0], "elapsed": elapsed}, "wait.window"
+        if action == "explorer_open":
+            import subprocess
+
+            raw_path = str(args.get("path") or args.get("folder") or "").strip()
+            folder = _safe_user_path(raw_path) if raw_path else Path.home()
+            if folder.is_file():
+                folder = folder.parent
+            if not folder.is_dir():
+                raise OperatorVisionError(f"Папка не найдена: {folder}")
+            subprocess.Popen(["explorer.exe", str(folder)])
+            await asyncio.sleep(1.2)
+            return True, f"Открыл папку в Проводнике: {folder}", {"path": str(folder)}, "explorer.open"
+        if action == "file_list":
+            path = _safe_user_path(str(args.get("path") or args.get("folder") or "").strip())
+            if not path.is_dir():
+                raise OperatorVisionError(f"Папка не найдена: {path}")
+            entries = []
+            for item in sorted(path.iterdir(), key=lambda p: p.name.casefold())[:200]:
+                try:
+                    entries.append({
+                        "name": item.name,
+                        "type": "folder" if item.is_dir() else "file",
+                        "size": item.stat().st_size if item.is_file() else 0,
+                    })
+                except OSError:
+                    continue
+            names = ", ".join(item["name"] for item in entries[:15])
+            return True, f"В папке «{path.name}» {len(entries)} объектов: {names}", {"path": str(path), "entries": entries}, "file.list"
+        if action == "file_copy":
+            import shutil
+
+            src_raw = str(args.get("source") or args.get("src") or args.get("from") or args.get("path") or "").strip()
+            dst_raw = str(args.get("destination") or args.get("dest") or args.get("to") or args.get("target") or "").strip()
+            if not src_raw or not dst_raw:
+                raise OperatorVisionError("Для копирования нужны source и destination.")
+            source = _safe_user_path(src_raw)
+            if not source.exists():
+                raise OperatorVisionError(f"Источник не найден: {source}")
+            destination = _safe_user_path(dst_raw)
+            if destination.exists() and destination.is_dir():
+                destination = destination / source.name
+            elif dst_raw.endswith(("/", "\\")) or not destination.suffix:
+                destination = destination / source.name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                stem, suffix = destination.stem, destination.suffix
+                counter = 1
+                while destination.exists():
+                    label = " (копия)" if counter == 1 else f" (копия {counter})"
+                    destination = destination.with_name(f"{stem}{label}{suffix}")
+                    counter += 1
+            if source.is_dir():
+                shutil.copytree(source, destination)
+            else:
+                shutil.copy2(source, destination)
+            if not destination.exists():
+                raise OperatorVisionError("Копия не появилась после копирования.")
+            return True, f"Скопировал «{source.name}» → «{destination}» (как «копировать → вставить»).", {"source": str(source), "destination": str(destination)}, "file.copy"
+        if action == "file_delete":
+            path = _safe_user_path(str(args.get("path") or args.get("file") or args.get("folder") or "").strip())
+            if not path.exists():
+                raise OperatorVisionError(f"Файл/папка не найден: {path}")
+            label = "папка" if path.is_dir() else "файл"
+            await asyncio.to_thread(_recycle_path, path)
+            if path.exists():
+                raise OperatorVisionError("Объект всё ещё существует после удаления в Корзину.")
+            return True, f"Удалил {label} «{path.name}» в Корзину (восстановимо).", {"path": str(path), "recycled": True}, "file.delete"
         if action == "open_app":
             name = str(args.get("name") or "").strip()
             if not name:
@@ -1023,12 +1429,54 @@ class V3Operator:
                 planner="v3:skydive",
                 action="agent",
             )
+        if _wants_youtube_first_video(goal):
+            try:
+                ok, message, details, label = await self._execute("youtube_first_video", {}, confirm=confirm)
+                if ok:
+                    log.info("V3 direct browser follow-up: youtube_first_video → %s", details.get("url"))
+                    return OperatorResult(
+                        success=True,
+                        message=message,
+                        steps=[label],
+                        planner="v3:deterministic",
+                        action="youtube_first_video",
+                        details=dict(details),
+                    )
+            except Exception as exc:
+                log.info("V3 direct youtube_first_video unavailable (%s); using Agent", exc)
+        index = _open_result_index(goal)
+        if index and self._external_chrome_search:
+            external_search = dict(self._external_chrome_search)
+            try:
+                desc = (
+                    "первая органическая ссылка результата поиска (заголовок первого результата, не реклама)"
+                    if index == 1
+                    else f"ссылка результата поиска №{index} (органический результат под номером {index})"
+                )
+                clicked = await self._existing_chrome_click(
+                    desc, str(external_search.get("window") or ""), int(external_search.get("hwnd") or 0)
+                )
+                if clicked.get("title") != external_search.get("window"):
+                    self._external_chrome_search = None
+                    message = (
+                        f"Открыл результат №{index} в уже открытом окне Chrome: «{clicked.get('title')}»."
+                    )
+                    log.info("V3 direct browser follow-up (existing Chrome): result[%s] → %r", index, clicked.get("title"))
+                    return OperatorResult(
+                        success=True,
+                        message=message,
+                        steps=[f"browser.open_result_existing[{index}]"],
+                        planner="v3:deterministic",
+                        action="browser_open_result",
+                        details=clicked,
+                    )
+            except Exception as exc:
+                log.info("V3 existing-Chrome first-link click unavailable (%s); using Agent", exc)
         # Deterministic browser follow-ups: when the managed Chrome already
         # shows a Google/Yandex results page, «открой первую ссылку» must use
         # open_result(1) rather than a vision click on some other Chrome window
         # (real alpha.40 test: clicked/closed the wrong window, then failed).
-        if self._browser is not None:
-            index = _open_result_index(goal)
+        if self._browser is not None and not self._external_chrome_search:
             if index:
                 try:
                     opened = await self._browser.open_result(index)
@@ -1047,21 +1495,6 @@ class V3Operator:
                     )
                 except Exception as exc:
                     log.info("V3 direct browser follow-up unavailable (%s); using Agent", exc)
-            if _wants_youtube_first_video(goal):
-                try:
-                    ok, message, details, label = await self._execute("youtube_first_video", {}, confirm=confirm)
-                    if ok:
-                        log.info("V3 direct browser follow-up: youtube_first_video → %s", details.get("url"))
-                        return OperatorResult(
-                            success=True,
-                            message=message,
-                            steps=[label],
-                            planner="v3:deterministic",
-                            action="youtube_first_video",
-                            details=dict(details),
-                        )
-                except Exception as exc:
-                    log.info("V3 direct youtube_first_video unavailable (%s); using Agent", exc)
         async def _tool_executor(name: str, args: dict[str, Any]) -> tuple[bool, str]:
             try:
                 ok, message, _details, _label = await self._execute(name, dict(args), confirm=confirm)
@@ -1070,10 +1503,16 @@ class V3Operator:
                 log.warning("Agent tool %s failed: %s", name, exc)
                 return False, f"Инструмент «{name}»: {exc}"
 
+        max_seconds = int(getattr(op, "agent_max_seconds", 240) or 240)
+        low_goal = goal.casefold()
+        if any(word in low_goal for word in ("дождись", "загруз", "игра", "игру", "танк", "в бой")):
+            # Games can take minutes on first launch; waiting must not be cut
+            # short by the generic operator time budget.
+            max_seconds = max(max_seconds, 420)
         agent = SkydiveAgent(
             self.deepseek,
             max_steps=int(getattr(op, "agent_max_steps", 16) or 16),
-            max_seconds=int(getattr(op, "agent_max_seconds", 240) or 240),
+            max_seconds=max_seconds,
             action_speed=str(getattr(op, "agent_action_speed", "balanced") or "balanced"),
             custom_instructions=str(getattr(op, "agent_custom_instructions", "") or ""),
             tool_executor=_tool_executor,
