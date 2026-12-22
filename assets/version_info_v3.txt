@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(3, 0, 0, 38),
-    prodvers=(3, 0, 0, 38),
+    filevers=(3, 0, 0, 39),
+    prodvers=(3, 0, 0, 39),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,12 +16,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'Dekstor'),
           StringStruct('FileDescription', 'Dekstor V3 Test — голосовой ассистент для Windows'),
-          StringStruct('FileVersion', '3.0.0.38'),
+          StringStruct('FileVersion', '3.0.0.39'),
           StringStruct('InternalName', 'DekstorV3Test'),
           StringStruct('LegalCopyright', '© Dekstor'),
           StringStruct('OriginalFilename', 'DekstorV3Test.exe'),
           StringStruct('ProductName', 'Dekstor V3 Test'),
-          StringStruct('ProductVersion', '3.0.0.38')
+          StringStruct('ProductVersion', '3.0.0.39')
         ]
       )
     ]),

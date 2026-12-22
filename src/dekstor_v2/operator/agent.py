@@ -517,11 +517,24 @@ class V3Operator:
         await asyncio.to_thread(send_unicode_text, str(target))
         await asyncio.sleep(0.5)
         await asyncio.to_thread(send_key_combo, "enter")
-        await asyncio.sleep(2.5)
-        if not (target.exists() and target.stat().st_size > 0):
+
+        def _saved_ok() -> bool:
+            try:
+                return target.exists() and target.stat().st_size > 0
+            except OSError:
+                return False
+
+        # Word may create the file a bit after Enter (real alpha.38 test:
+        # file appeared 0.6 s after the old 2.5 s check → false failure).
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and not _saved_ok():
+            await asyncio.sleep(0.5)
+        if not _saved_ok():
             await asyncio.to_thread(send_key_combo, "enter")
-            await asyncio.sleep(2.0)
-        if not (target.exists() and target.stat().st_size > 0):
+            deadline = time.monotonic() + 6.0
+            while time.monotonic() < deadline and not _saved_ok():
+                await asyncio.sleep(0.5)
+        if not _saved_ok():
             raise OperatorVisionError(
                 f"Файл не сохранился по пути {target} — проверьте диалог «Сохранить как»."
             )
