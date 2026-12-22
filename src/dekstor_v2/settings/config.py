@@ -216,6 +216,8 @@ class OperatorConfig(_Section):
     # Skydive-style "Агент" mode: action pace, custom instructions and limits.
     agent_default: bool = True
     agent_action_speed: Literal["deliberate", "balanced", "fast"] = "balanced"
+    # Optional short text advice from the local Ollama model (no screenshots).
+    agent_local_helper: bool = False
     agent_custom_instructions: str = ""
     agent_max_steps: int = Field(default=16, ge=1, le=20)
     agent_max_seconds: float = Field(default=240.0, ge=30.0, le=300.0)

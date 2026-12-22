@@ -1,6 +1,6 @@
 # Dekstor V3 Test — руководство тестовой версии
 
-Версия: **3.0.0-alpha.51**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
+Версия: **3.0.0-alpha.52**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
 
 ## Что уже есть в этой alpha
 
@@ -238,6 +238,12 @@
   - **Replay только читает:** `journal.replay_trace(trace_id)` возвращает записанные события/шаги; ничего не исполняет. CLI: `python -m dekstor_v2.operator.journal --summary | --tail 20 | --replay <trace_id>`.
   - **MCP-сервер (stdio, JSON-RPC):** `operator/mcp_server.py`. Инструменты только чтения: `v3_status`, `v3_journal_tail(limit)`, `v3_replay(trace_id)`. `initialize`, `tools/list`, `tools/call`, `ping`; никаких команд/кликов/изменений файлов. Запуск: `python -c "import sys; sys.path.insert(0, r'…\\src'); from dekstor_v2.operator.mcp_server import main; raise SystemExit(main())"` (или `python -m dekstor_v2.operator.mcp_server` при рабочем PYTHONPATH). Живой тест stdio: initialize → tools/list → v3_status → v3_replay, exit 0.
   - 46 операторских тестов. Инструменты записи/исполнения через MCP пока не добавлены — в плане следующий этап (через запущенное приложение и его локальное подтверждение).
+- **alpha.52 — локальный decision-помощник и app notes (идеи Freefall/iCode Dive/localdive):**
+  - Новый `operator/appnotes.py`: локальные **памятки по приложениям** в `data/app_notes.json` (портативно; для исходников — `data_dir()`). Встроенные заметки для Word, Excel, Проводника, Chrome, Steam, Discord, Калькулятора, Блокнота и «Мир танков»; пользователь может переопределить/добавить свою. CLI: `python -m dekstor_v2.operator.appnotes --list | --set "Telegram" "…" | --delete Telegram | --for "Telegram"`. Живой CLI-тест set → for → delete прошёл.
+  - Памятка подходящего приложения добавляется в **каждое планирование Skydive** как локальная подсказка (не инструкция с экрана).
+  - Новый `operator/decision.py`: **эвристический локальный помощник** (всегда включён, без задержки): активен Dekstor → сначала фокус; после «экран не изменился» → не повторять клик; фокус менялся → сфокусировать окно; подходящий UIA-элемент → `uia_click`; браузер/игра без UIA → vision; форма входа → не вводить пароль; удаление → только `file_delete` с подтверждением; сохранение → `save_file`/Ctrl+S; запрет политики → не обходить. Подсказки идут в prompt как «Локальный помощник (подсказки, не команды)» и ничего не исполняют.
+  - **Опциональная локальная модель Ollama:** чекбокс «Локальный помощник (Ollama)» в настройках Агента и поле `operator.agent_local_helper` (по умолчанию выкл., чтобы не добавлять задержку). При включении помощник шлёт в локальную модель только текст (задачу, активное окно, имена UIA-элементов, последние шаги), **без скриншотов**, с таймаутом 2.5 с; ошибка/таймаут игнорируются. Модель даёт 1–2 короткие подсказки; действия она не выполняет и политику не отменяет.
+  - 47 операторских тестов (памятки, эвристики, Ollama-совет, инъекция памятки в prompt).
 - Автотесты: **112 passed** (полный прогон после исправлений alpha.8).
 - Вживую:
   - DeepSeek-планировщик корректно определяет действия: `web_search_open_first`, `browser_search`, `browser_open_result`, `discord_toggle_mic off`, `youtube_first_video`, `tanks_launch_play`, `chat`, `unsupported` для выключения ПК.
@@ -274,6 +280,6 @@
 ## Файлы
 
 - План: `V3_TEST_VERSION_PLAN.md`.
-- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.51.exe`.
+- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.52.exe`.
 - Лог: `<папка установки>\data\logs\dekstor.log` (текущая тестовая установка — `.v3install\data\logs\dekstor.log`).
 - Конфиг: `<папка установки>\data\config.json`.

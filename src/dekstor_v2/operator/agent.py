@@ -1648,6 +1648,16 @@ class V3Operator:
             # Games can take minutes on first launch; waiting must not be cut
             # short by the generic operator time budget.
             max_seconds = max(max_seconds, 420)
+        from .decision import DecisionHelper
+
+        try:
+            helper_model = str(getattr(getattr(self._config(), "ai", None), "ollama_model", "") or "ornith:9b")
+        except Exception:
+            helper_model = "ornith:9b"
+        decision_helper = DecisionHelper(
+            self.ollama, model=helper_model,
+            enabled=bool(getattr(op, "agent_local_helper", False)),
+        )
         agent = SkydiveAgent(
             self.deepseek,
             max_steps=int(getattr(op, "agent_max_steps", 16) or 16),
@@ -1658,6 +1668,7 @@ class V3Operator:
             dry_run=(mode == "dry_run"),
             guide_only=(mode == "guide"),
             private_capture=bool(getattr(op, "private_capture", False)),
+            decision_helper=decision_helper,
         )
         data = await agent.run(goal, target=target, confirm=confirm)
         result = OperatorResult(

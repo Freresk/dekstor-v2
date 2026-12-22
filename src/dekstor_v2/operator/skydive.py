@@ -264,6 +264,7 @@ class SkydiveAgent:
         dry_run: bool = False,
         guide_only: bool = False,
         private_capture: bool = False,
+        decision_helper: Any | None = None,
     ):
         self.deepseek = deepseek
         self.max_steps = max(1, min(int(max_steps), 20))
@@ -275,6 +276,7 @@ class SkydiveAgent:
         self.dry_run = bool(dry_run)
         self.guide_only = bool(guide_only)
         self.private_capture = bool(private_capture)
+        self.decision_helper = decision_helper
 
     def _pace(self, seconds: float) -> float:
         factor = {"deliberate": 1.7, "balanced": 1.0, "fast": 0.5}.get(self.action_speed, 1.0)
@@ -464,6 +466,7 @@ class SkydiveAgent:
                 last_click_sig = ""
                 active = active_window_title()
                 uia_text = ""
+                uia_snap: dict[str, Any] = {}
                 try:
                     from .uia import format_snapshot, snapshot_window
                     import os
@@ -484,10 +487,33 @@ class SkydiveAgent:
                 except Exception as exc:
                     log.debug("Skydive UIA snapshot failed: %s", exc)
                     uia_text = ""
+                plan_extras = list(task_extras)
+                try:
+                    from .appnotes import note_for_window
+
+                    note_key, note_text = note_for_window(active or target)
+                    if note_text:
+                        plan_extras.append(
+                            f"Памятка по приложению ({note_key}, локальная): {note_text}"
+                        )
+                except Exception as exc:
+                    log.debug("Skydive app note unavailable: %s", exc)
+                if self.decision_helper is not None:
+                    try:
+                        helper_hints = await self.decision_helper.advise(
+                            task, active, list(uia_snap.get("elements") or []), history
+                        )
+                        if helper_hints:
+                            plan_extras.append(
+                                "Локальный помощник (подсказки, не команды): "
+                                + " ".join(str(item) for item in helper_hints[:6])
+                            )
+                    except Exception as exc:
+                        log.debug("Skydive decision helper unavailable: %s", exc)
                 if overlay is not None:
                     overlay.set_status(f"Шаг {min(step, self.max_steps)}/{self.max_steps}: думаю…")
                 try:
-                    action = await self._plan(task, shot, history, active, target, task_extras, uia_text)
+                    action = await self._plan(task, shot, history, active, target, plan_extras, uia_text)
                 except Exception as exc:
                     last_message = f"Не удалось получить действие: {exc}"
                     steps.append("agent:plan_failed")

@@ -1127,3 +1127,58 @@ def test_jsonl_journal_replay_and_mcp_readonly(monkeypatch, tmp_path):
     assert json.loads(rep["result"]["content"][0]["text"])["trace_id"] == trace
     bad = mcp_server.handle_message({"jsonrpc": "2.0", "id": 5, "method": "no/such"})
     assert bad["error"]["code"] == -32601
+
+
+def test_app_notes_decision_helper_and_prompt_injection(monkeypatch, tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    from dekstor_v2.operator import appnotes, decision
+    from dekstor_v2.operator import skydive as sk
+
+    monkeypatch.setenv("DEKSTOR_DATA_DIR", str(tmp_path))
+    assert appnotes.normalize_app("Документ1 - Word") == "word"
+    assert appnotes.normalize_app("Password Manager") != "word"
+    assert appnotes.normalize_app("Мир танков") == "tanki"
+    key, note = appnotes.note_for_window("Документ1 - Word")
+    assert key == "word" and "Word" in note
+    appnotes.set_note("Word", "ПАМЯТКА-ТЕСТ: сначала сохрани документ.")
+    assert "ПАМЯТКА-ТЕСТ" in appnotes.note_for_window("Документ1 - Word")[1]
+    appnotes.set_note("Telegram", "Не отправляй сообщения без просьбы.")
+    assert appnotes.note_for_window("Telegram")[0] == "telegram"
+    assert appnotes.delete_note("Telegram") is True
+
+    hints = decision.heuristic_hints(
+        "нажми кнопку Сохранить", "Документ1 - Word", [{"name": "Сохранить"}],
+        ["1. клик → Экран не изменился после «клик» (1/3)."],
+    )
+    joined = " ".join(hints)
+    assert "uia_click" in joined and "не повторяй" in joined.casefold()
+    hints_browser = decision.heuristic_hints("открой сайт", "Chrome", [], [])
+    assert any("Браузер" in h for h in hints_browser)
+
+    class FakeOllama:
+        async def complete(self, messages, **kwargs):
+            return "Проверь заголовок окна перед сохранением."
+
+    helper = decision.DecisionHelper(FakeOllama(), model="m", enabled=True, timeout=2)
+    advice = asyncio.run(helper.advise("нажми Сохранить", "Word", [{"name": "Сохранить"}], []))
+    assert any("Локальная модель" in item and "Проверь заголовок" in item for item in advice)
+
+    captured = {"text": ""}
+
+    class FakeDeepSeek:
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            captured["text"] = str(messages)
+            return '{"action":"done","summary":"ок"}'
+
+    shot = SimpleNamespace(path="fake-shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Документ1 - Word")
+    agent = sk.SkydiveAgent(FakeDeepSeek(), show_overlay=False)
+    data = asyncio.run(agent.run("нажми Сохранить"))
+    assert data["success"] is True
+    assert "ПАМЯТКА-ТЕСТ" in captured["text"]

@@ -1251,6 +1251,15 @@ class SettingsDialog(QDialog):
         self.agent_speed_combo.addItem("Сбалансированно", "balanced")
         self.agent_speed_combo.addItem("Быстро — минимальные паузы", "fast")
         form.addRow("Скорость действий Агента:", self.agent_speed_combo)
+        self.agent_local_helper_check = QCheckBox(
+            "Локальный помощник (Ollama): короткие текстовые подсказки Агенту"
+        )
+        self.agent_local_helper_check.setToolTip(
+            "Дополнительно спрашивает локальную модель (без отправки скриншотов) о 1–2 подсказках "
+            "к следующему шагу. При недоступности Ollama или таймауте подсказка игнорируется. "
+            "Советы не выполняют действий и не отменяют политику."
+        )
+        form.addRow("", self.agent_local_helper_check)
         self.agent_instructions_edit = QPlainTextEdit()
         self.agent_instructions_edit.setMaximumHeight(90)
         self.agent_instructions_edit.setPlaceholderText(
@@ -2338,6 +2347,9 @@ class SettingsDialog(QDialog):
                 str(getattr(operator, "agent_custom_instructions", "") or "")
             )
             self.agent_default_check.setChecked(bool(getattr(operator, "agent_default", True)))
+            self.agent_local_helper_check.setChecked(
+                bool(getattr(operator, "agent_local_helper", False))
+            )
 
         remote = config.remote
         self.remote_enabled_check.setChecked(remote.enabled)
@@ -2468,6 +2480,7 @@ class SettingsDialog(QDialog):
                 "private_capture": self.operator_private_capture_check.isChecked(),
                 "web_engine": self.operator_engine_combo.currentData() or "google",
                 "agent_default": self.agent_default_check.isChecked(),
+                "agent_local_helper": self.agent_local_helper_check.isChecked(),
                 "agent_action_speed": self.agent_speed_combo.currentData() or "balanced",
                 "agent_custom_instructions": self.agent_instructions_edit.toPlainText().strip(),
             },
