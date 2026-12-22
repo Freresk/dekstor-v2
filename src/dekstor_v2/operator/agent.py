@@ -422,7 +422,7 @@ class V3Operator:
             provider = "deepseek"
         messages = build_planner_messages(goal, context=self._context(target))
         if provider == "local":
-            model = str(getattr(self._config().ai, "ollama_model", "") or "ornith:9b")
+            model = str(getattr(self._config().ai, "ollama_model", "") or "gemma4:e2b")
             raw = await self.ollama.complete(messages, model=model, max_tokens=500)
             planner = "v3:ollama"
         else:
@@ -1523,6 +1523,28 @@ class V3Operator:
                 if not ok:
                     return None
                 return _result(True, str(message), action, dict(details))
+
+            if kind == "uia_click":
+                from .uia import click_by_name
+
+                name = str(args.get("name") or "").strip()
+                window = str(args.get("window") or "").strip()
+                if not name or not window:
+                    return None
+                decision = evaluate_operator_action(
+                    "uia_click", mode=mode, description=f"{name} ({window})", window=window,
+                )
+                if not decision.allowed or decision.needs_confirmation:
+                    # Forbidden/needs-confirmation goes through the Agent path;
+                    # it will apply policy/confirmation there.
+                    log.info("V3 instant uia_click %r/%r skipped by policy (%s)", name, window, decision.reason)
+                    return None
+                found = await asyncio.to_thread(click_by_name, name, window, "", 1)
+                message = (
+                    f"Нажал «{found.get('name')}» в окне «{found.get('window')}» "
+                    "через UI Automation без ИИ-планировщика."
+                )
+                return _result(True, message, "uia_click", dict(found))
         except Exception as exc:
             log.info("V3 instant %s failed (%s); falling back to Agent", kind, exc)
             return None
@@ -1557,17 +1579,34 @@ class V3Operator:
         if mode not in {"manage", "dry_run", "guide"}:
             mode = "manage"
         provider = str(getattr(op, "provider", "deepseek") or "deepseek").casefold()
-        if provider != "deepseek":
+        if provider not in {"deepseek", "local", "hybrid"}:
             return OperatorResult(
                 success=False,
                 message=(
-                    "Режим «Агент» пока работает только с провайдером DeepSeek "
-                    "(облачное зрение). Переключите провайдера в настройках ИИ-оператора V3."
+                    "Неизвестный провайдер для режима «Агент». Выберите DeepSeek, локальную модель или гибрид."
                 ),
                 steps=["agent:provider_unsupported"],
                 planner="v3:skydive",
                 action="agent",
             )
+        llm = self.deepseek
+        if provider == "local":
+            if self.ollama is None:
+                return OperatorResult(
+                    success=False,
+                    message="Локальная модель Ollama недоступна. Проверьте, что Ollama запущена и модель установлена.",
+                    steps=["agent:provider_unavailable"],
+                    planner="v3:skydive", action="agent",
+                )
+            from .local_model import OllamaSkydiveAdapter
+
+            ai_cfg = getattr(self._config(), "ai", None)
+            vision_model = str(
+                getattr(ai_cfg, "ollama_vision_model", "")
+                or getattr(ai_cfg, "ollama_model", "")
+                or "gemma4:e2b"
+            )
+            llm = OllamaSkydiveAdapter(self.ollama, model=vision_model)
         if mode == "manage" and _wants_youtube_first_video(goal):
             try:
                 ok, message, details, label = await self._execute("youtube_first_video", {}, confirm=confirm)
@@ -1651,15 +1690,15 @@ class V3Operator:
         from .decision import DecisionHelper
 
         try:
-            helper_model = str(getattr(getattr(self._config(), "ai", None), "ollama_model", "") or "ornith:9b")
+            helper_model = str(getattr(getattr(self._config(), "ai", None), "ollama_model", "") or "gemma4:e2b")
         except Exception:
-            helper_model = "ornith:9b"
+            helper_model = "gemma4:e2b"
         decision_helper = DecisionHelper(
             self.ollama, model=helper_model,
             enabled=bool(getattr(op, "agent_local_helper", False)),
         )
         agent = SkydiveAgent(
-            self.deepseek,
+            llm,
             max_steps=int(getattr(op, "agent_max_steps", 16) or 16),
             max_seconds=max_seconds,
             action_speed=str(getattr(op, "agent_action_speed", "balanced") or "balanced"),
@@ -1669,6 +1708,7 @@ class V3Operator:
             guide_only=(mode == "guide"),
             private_capture=bool(getattr(op, "private_capture", False)),
             decision_helper=decision_helper,
+            auto_finish_click=(provider == "local"),
         )
         data = await agent.run(goal, target=target, confirm=confirm)
         result = OperatorResult(

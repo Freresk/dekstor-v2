@@ -192,17 +192,14 @@ class SettingsDialog(QDialog):
         self.stack = QStackedWidget()
         self._pages: list[tuple[str, QWidget]] = []
         self._build_general()
-        self._build_quick_actions()
         self._build_voice()
         self._build_ai()
         self._build_operator()
         self._build_remote()
         self._build_connections()
-        self._build_commands_section()
-        self._build_scenarios_section()
-        self._build_journal_section()
+        self._build_automation()
+        self._build_journal_privacy()
         self._build_integrations()
-        self._build_privacy()
         self._build_about()
         for index, (name, page) in enumerate(self._pages):
             self.nav.addItem(name)
@@ -315,6 +312,7 @@ class SettingsDialog(QDialog):
         scroll_note.setObjectName("Small")
         scroll_note.setWordWrap(True)
         layout.addWidget(scroll_note)
+        self._append_quick_actions(layout)
         layout.addStretch(1)
         self._add_page("Общие", _scrollable(page))
 
@@ -356,14 +354,14 @@ class SettingsDialog(QDialog):
             return True
         return super().eventFilter(watched, event)
 
-    def _build_quick_actions(self) -> None:
-        page, layout = _section(
-            "Быстрые действия",
-            "Выберите, какие команды показывать в блоке «Быстрые действия» справа на главном экране. Порядок кнопок задаётся стрелками.",
-        )
+    def _append_quick_actions(self, layout: QVBoxLayout) -> None:
+        layout.addSpacing(14)
+        title = QLabel("Быстрые действия на главном экране")
+        title.setObjectName("Subtitle")
+        layout.addWidget(title)
         info = QLabel(
-            "Отметьте нужные действия. Можно выбрать встроенные команды и свои команды. "
-            "«Сводка дня» сюда не входит — она остаётся в отдельной карточке справа."
+            "Отметьте команды для блока «Быстрые действия» на главном экране; порядок задаётся стрелками. "
+            "Можно выбрать встроенные и свои команды. «Сводка дня» остаётся в отдельной карточке."
         )
         info.setObjectName("Muted")
         info.setWordWrap(True)
@@ -392,8 +390,6 @@ class SettingsDialog(QDialog):
         hint.setObjectName("Small")
         hint.setWordWrap(True)
         layout.addWidget(hint)
-        layout.addStretch(1)
-        self._add_page("Быстрые действия", _scrollable(page))
 
     def _refresh_quick_actions_list(self, selected: list[str] | None = None) -> None:
         selected = list(selected or [])
@@ -996,7 +992,7 @@ class SettingsDialog(QDialog):
         self.ollama_model = QComboBox()
         self.ollama_model.setEditable(True)
         self.ollama_model.setMinimumWidth(220)
-        self.ollama_model.setToolTip("Модель для обычного чата. Например: qwen2.5:7b, llama3.1:8b.")
+        self.ollama_model.setToolTip("Модель для обычного чата. Например: gemma4:e2b, ornith:9b.")
         model_row.addWidget(self.ollama_model, 1)
         self.ollama_refresh_button = ghost_button("Модели", "refresh")
         self.ollama_refresh_button.setToolTip("Получить список установленных моделей Ollama.")
@@ -1006,7 +1002,7 @@ class SettingsDialog(QDialog):
         self.ollama_vision_model = QComboBox()
         self.ollama_vision_model.setEditable(True)
         self.ollama_vision_model.setMinimumWidth(220)
-        self.ollama_vision_model.setToolTip("Модель со зрением для скриншотов. Например: qwen2.5vl:7b, llava:7b.")
+        self.ollama_vision_model.setToolTip("Модель со зрением для скриншотов. Например: gemma4:e2b, llava:7b.")
         ollama_form.addRow("Vision-модель", self.ollama_vision_model)
         self.fallback_check = QCheckBox("Если Ollama недоступна — ответить через DeepSeek")
         self.fallback_check.setToolTip("Для скриншотов облачный fallback разрешён только при включённом облачном зрении.")
@@ -1203,7 +1199,7 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------------
     def _build_operator(self) -> None:
         page, layout = _section(
-            "ИИ-оператор V3 (тест)",
+            "Агент и управление компьютером",
             "Экспериментальный оператор: один выбранный провайдер ведёт задачу целиком. "
             "В чистых режимах второй ИИ не вызывается. Опасные и системные команды "
             "ИИ не выполняет — только предлагает; выключение/перезагрузка остаются "
@@ -1211,7 +1207,7 @@ class SettingsDialog(QDialog):
         )
         form = QFormLayout()
         form.setSpacing(10)
-        self.operator_enabled_check = QCheckBox("Включить ИИ-оператора V3")
+        self.operator_enabled_check = QCheckBox("Включить Агента и ИИ-оператора")
         form.addRow("", self.operator_enabled_check)
         self.operator_provider_combo = QComboBox()
         self.operator_provider_combo.addItem("DeepSeek — облако (максимум качества)", "deepseek")
@@ -1267,14 +1263,14 @@ class SettingsDialog(QDialog):
         )
         form.addRow("Инструкции для Агента:", self.agent_instructions_edit)
         self.operator_browser_engine_hint = QLabel(
-            "Веб-задачи идут в отдельном Chrome-профиле «Dekstor V3» (не в основном Chrome). "
+            "Веб-задачи идут в отдельном Chrome-профиле Dekstor (не в основном Chrome). "
             "Discord: микрофон/наушники — горячие клавиши профиля. «Танки»: ярлык → кнопка «Играть»."
         )
         self.operator_browser_engine_hint.setObjectName("Muted")
         self.operator_browser_engine_hint.setWordWrap(True)
         form.addRow("", self.operator_browser_engine_hint)
         layout.addLayout(form)
-        self._add_page("ИИ-оператор V3", _scrollable(page))
+        self._add_page("Агент", _scrollable(page))
 
     def _build_remote(self) -> None:
         page, layout = _section(
@@ -1725,6 +1721,122 @@ class SettingsDialog(QDialog):
 
         self._run_connector_task(f"Ищу город {city}…", resolve())
 
+    def _build_automation(self) -> None:
+        """Commands + scenarios in one page (two old tabs were just buttons)."""
+        page, layout = _section(
+            "Автоматизация",
+            "Свои команды и сценарии: фраза или событие → цепочка действий. "
+            "Конструкторы открываются в главном окне; здесь — количество и быстрый переход.",
+        )
+        commands_title = QLabel("Команды")
+        commands_title.setObjectName("Subtitle")
+        layout.addWidget(commands_title)
+        count = len(self.store.commands.list()) if self.store is not None else 0
+        layout.addWidget(QLabel(f"Сохранено команд: {count}"))
+        button = primary_button("Открыть конструктор команд", "bolt")
+        button.clicked.connect(self.open_commands_requested.emit)
+        layout.addWidget(button)
+        note = QLabel(
+            "Поддерживаются фразы, глобальные хоткеи, cron, запуск Dekstor и события. "
+            "Опасные действия требуют подтверждения."
+        )
+        note.setObjectName("Muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        layout.addSpacing(16)
+        scenarios_title = QLabel("Сценарии")
+        scenarios_title.setObjectName("Subtitle")
+        layout.addWidget(scenarios_title)
+        count = len(self.store.scenarios.list()) if self.store is not None else 0
+        layout.addWidget(QLabel(f"Сохранено сценариев: {count}"))
+        button = primary_button("Открыть конструктор сценариев", "scenario")
+        button.clicked.connect(self.open_scenarios_requested.emit)
+        layout.addWidget(button)
+        note = QLabel(
+            "Сценарии объединяют команды, условия, задержки и вложенные шаги. "
+            "Шаблоны «Работа», «Утро», «Игры», «Ночь» ждут включения в разделе «Сценарии»; экспорт/импорт — JSON."
+        )
+        note.setObjectName("Muted")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        layout.addStretch(1)
+        self._add_page("Автоматизация", _scrollable(page))
+
+    def _build_journal_privacy(self) -> None:
+        """Command journal + privacy/storage controls in a single page."""
+        page, layout = _section(
+            "Журнал и приватность",
+            "Последние команды и локальное хранение данных. Всё остаётся на этом компьютере; телеметрии нет.",
+        )
+        note = QLabel(
+            "Журнал команд хранится в памяти текущего запуска. Полные технические записи — в лог-файле, "
+            "а V3-журнал задач — в data\\journal\\*.jsonl."
+        )
+        note.setObjectName("Small")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.journal_text = QPlainTextEdit()
+        self.journal_text.setReadOnly(True)
+        self.journal_text.setPlaceholderText("Пока команд не было.")
+        self.journal_text.setMinimumHeight(260)
+        layout.addWidget(self.journal_text, 1)
+        row = QHBoxLayout()
+        refresh = ghost_button("Обновить", "refresh")
+        refresh.clicked.connect(self._refresh_journal)
+        row.addWidget(refresh)
+        row.addStretch(1)
+        layout.addLayout(row)
+        self._refresh_journal()
+        layout.addSpacing(14)
+        data_title = QLabel("Хранение данных")
+        data_title.setObjectName("Subtitle")
+        layout.addWidget(data_title)
+        self.history_check = QCheckBox("Хранить историю чата локально")
+        self.logs_check = QCheckBox("Хранить журнал действий в SQLite")
+        self.telemetry_label = QLabel("Телеметрия отключена и не отправляется.")
+        self.telemetry_label.setObjectName("Small")
+        layout.addWidget(self.history_check)
+        layout.addWidget(self.logs_check)
+        layout.addWidget(self.telemetry_label)
+        actions = QHBoxLayout()
+        for text, icon, slot in (
+            ("Очистить историю чата", "trash", self._clear_chat),
+            ("Очистить журнал", "trash", self._clear_logs),
+            ("Сбросить настройки", "refresh", self._reset_settings),
+        ):
+            action = ghost_button(text, icon)
+            action.clicked.connect(slot)
+            actions.addWidget(action)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+        transfer = QHBoxLayout()
+        for text, icon, slot in (
+            ("Экспорт настроек", "download", self._export_settings),
+            ("Импорт настроек", "upload", self._import_settings),
+        ):
+            action = ghost_button(text, icon)
+            action.clicked.connect(slot)
+            transfer.addWidget(action)
+        transfer.addStretch(1)
+        layout.addLayout(transfer)
+        layout.addSpacing(10)
+        danger = QGroupBox("Удаление данных")
+        danger_layout = QVBoxLayout(danger)
+        danger_note = QLabel(
+            "Удаляет историю чата, журналы, пользовательские команды и сценарии, а также сохранённый API-ключ. "
+            "Приложение будет закрыто."
+        )
+        danger_note.setObjectName("Muted")
+        danger_note.setWordWrap(True)
+        danger_layout.addWidget(danger_note)
+        delete_all = QPushButton("Удалить все данные Dekstor")
+        delete_all.setProperty("role", "danger")
+        delete_all.clicked.connect(self._delete_all)
+        danger_layout.addWidget(delete_all)
+        layout.addWidget(danger)
+        layout.addStretch(1)
+        self._add_page("Журнал и приватность", _scrollable(page))
+
     def _build_commands_section(self) -> None:
         page, layout = _section(
             "Команды",
@@ -2131,7 +2243,7 @@ class SettingsDialog(QDialog):
     # About
     # ------------------------------------------------------------------
     def _build_about(self) -> None:
-        page, layout = _section("О программе", "Dekstor V2 — локальный голосовой помощник для Windows.")
+        page, layout = _section("О программе", "Dekstor 2.2 — локальный голосовой помощник для Windows.")
         logo = QLabel()
         logo.setPixmap(make_icon("spark", "#31d6ff", 56).pixmap(56, 56))
         layout.addWidget(logo)
@@ -2263,8 +2375,8 @@ class SettingsDialog(QDialog):
         provider_index = self.ai_provider.findData(getattr(ai, "provider", "deepseek"))
         self.ai_provider.setCurrentIndex(max(0, provider_index))
         self.ollama_url.setText(getattr(ai, "ollama_url", "http://127.0.0.1:11434"))
-        self.ollama_model.setCurrentText(getattr(ai, "ollama_model", "qwen2.5:7b"))
-        self.ollama_vision_model.setCurrentText(getattr(ai, "ollama_vision_model", "qwen2.5vl:7b"))
+        self.ollama_model.setCurrentText(getattr(ai, "ollama_model", "gemma4:e2b"))
+        self.ollama_vision_model.setCurrentText(getattr(ai, "ollama_vision_model", "gemma4:e2b"))
         self.fallback_check.setChecked(getattr(ai, "fallback_to_deepseek", True))
         self.cloud_vision_check.setChecked(getattr(ai, "allow_cloud_vision", False))
         self.control_check.setChecked(getattr(ai, "computer_control_enabled", False))
@@ -2427,8 +2539,8 @@ class SettingsDialog(QDialog):
             "ai": {
                 "provider": self.ai_provider.currentData(),
                 "ollama_url": self.ollama_url.text().strip() or "http://127.0.0.1:11434",
-                "ollama_model": self.ollama_model.currentText().strip() or "qwen2.5:7b",
-                "ollama_vision_model": self.ollama_vision_model.currentText().strip() or "qwen2.5vl:7b",
+                "ollama_model": self.ollama_model.currentText().strip() or "gemma4:e2b",
+                "ollama_vision_model": self.ollama_vision_model.currentText().strip() or "gemma4:e2b",
                 "fallback_to_deepseek": self.fallback_check.isChecked(),
                 "allow_cloud_vision": self.cloud_vision_check.isChecked(),
                 "computer_control_enabled": self.control_check.isChecked(),

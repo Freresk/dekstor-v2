@@ -120,8 +120,8 @@ class VoiceConfig(_Section):
 class AIConfig(_Section):
     provider: Literal["deepseek", "ollama"] = "deepseek"
     ollama_url: str = "http://127.0.0.1:11434"
-    ollama_model: str = "qwen2.5:7b"
-    ollama_vision_model: str = "qwen2.5vl:7b"
+    ollama_model: str = "gemma4:e2b"
+    ollama_vision_model: str = "gemma4:e2b"
     fallback_to_deepseek: bool = True
     allow_cloud_vision: bool = False
     computer_control_enabled: bool = False

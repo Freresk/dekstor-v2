@@ -69,6 +69,42 @@ def safe_speech_text(text: str) -> str:
     return value.strip()
 
 
+def short_action_speech(
+    text: str,
+    *,
+    success: bool = True,
+    steps: list[str] | tuple[str, ...] | None = None,
+    max_chars: int = 110,
+) -> str:
+    """Speak a result briefly — a chain of many actions must not be read out.
+
+    The full message stays in chat/log.  Typical results:
+      * 1 step, short message → unchanged safe text;
+      * many steps / long text → «Готово. Действий: 8.»;
+      * cancelled → «Отменено.»; other failures → «Не получилось.».
+    """
+    value = safe_speech_text(text)
+    step_list = [str(item) for item in (steps or []) if str(item)]
+    low = value.casefold()
+    if not success:
+        if any(marker in low for marker in ("отмен", "cancel", "останов")):
+            return "Отменено."
+        if any(marker in low for marker in ("запрещ", "нельзя", "политик", "нет доступа")):
+            return "Действие запрещено."
+        return "Не получилось."
+    if not value or len(step_list) >= 4:
+        return f"Готово. Действий: {len(step_list)}." if len(step_list) >= 4 else "Готово."
+    if len(value) > 140:
+        return "Готово."
+    if len(value) <= max_chars:
+        return value
+    first = re.split(r"(?<=[.!?…])\s+", value)[0].strip()
+    if len(first) <= max_chars:
+        return first.rstrip(" .") + "."
+    cut = first[:max_chars].rsplit(" ", 1)[0].rstrip(" ,;:—–-")
+    return (cut + ".") if cut else "Готово."
+
+
 def _plain_speech_text(text: str) -> str:
     """Strip markdown/code so Edge-TTS does not receive huge/unsupported XML."""
     value = re.sub(r"```.*?```", " Код пропущен. ", text, flags=re.DOTALL)

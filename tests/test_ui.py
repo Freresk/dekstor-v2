@@ -259,7 +259,14 @@ def test_action_editor_and_settings_dialog(qtbot, tmp_path):
         store=store,
     )
     qtbot.addWidget(settings)
-    assert settings.stack.count() == 13
+    # Release 2.2: fewer tabs — quick actions moved into Общие; commands+scenarios
+    # merged into Автоматизация; journal+privacy merged; V3 operator renamed Агент.
+    assert settings.stack.count() == 10
+    page_names = [name for name, _page in settings._pages]
+    assert page_names == [
+        "Общие", "Голос", "ИИ", "Агент", "Удалённое управление (VK)",
+        "Подключения", "Автоматизация", "Журнал и приватность", "Интеграции", "О программе",
+    ]
     assert settings.ai_model.count() == 3
     settings._set_custom_phrases({"привет": "C:/sounds/hello.wav"})
     assert settings._custom_phrases() == {"привет": "C:/sounds/hello.wav"}

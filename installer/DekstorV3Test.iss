@@ -1,6 +1,6 @@
-; Inno Setup 6 installer for Dekstor V3 Test (per-user, no admin required)
-#define MyAppName "Dekstor V3 Test"
-#define MyAppVersion "3.0.0-alpha.56"
+; Inno Setup 6 installer for Dekstor 2.2 Test (per-user, no admin required)
+#define MyAppName "Dekstor 2.2 Test"
+#define MyAppVersion "2.2.0-test.1"
 #define MyAppPublisher "Dekstor"
 #define MyAppExeName "DekstorV3Test.exe"
 #define MyAppId "{{6C7A6E58-814E-4B23-9D4D-410EC87A9959}"
@@ -12,13 +12,13 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\DekstorV3Test
-DefaultGroupName=Dekstor V3 Test
+DefaultGroupName=Dekstor 2.2 Test
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64
 OutputDir=output
-OutputBaseFilename=DekstorV3Test-Setup-{#MyAppVersion}
+OutputBaseFilename=Dekstor-{#MyAppVersion}-Setup
 SetupIconFile=..\assets\dekstor.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64
@@ -27,9 +27,9 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 AppMutex=DekstorV3Test.SingleInstance
-VersionInfoVersion=3.0.0.56
+VersionInfoVersion=2.2.0.1
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=Установщик Dekstor V3 Test
+VersionInfoDescription=Установщик Dekstor 2.2 Test
 VersionInfoProductName={#MyAppName}
 SetupLogging=yes
 Uninstallable=no
@@ -51,28 +51,24 @@ Source: "launch-v3.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\vosk-model-small-ru-0.22\*"; DestDir: "{app}\vosk-model-small-ru-0.22"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "payload\piper\*"; DestDir: "{app}\piper"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "payload\vad\*"; DestDir: "{app}\vad"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\USER_GUIDE.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\V3_TEST_GUIDE.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\V3_MANUAL_TEST_CHECKLIST.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\V3_TEST_VERSION_PLAN.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\DEKTOR_2.2_USER_GUIDE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\dekstor.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "uninstall-v3.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "install-registry-v3.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Dekstor V3 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\{#MyAppExeName}"
-Name: "{group}\Руководство V3 Test"; Filename: "{app}\V3_TEST_GUIDE.md"
-Name: "{group}\План V3"; Filename: "{app}\V3_TEST_VERSION_PLAN.md"
-Name: "{group}\Удалить Dekstor V3 Test"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall-v3.ps1"""; IconFilename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\Dekstor V3 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\Dekstor 2.2 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{group}\Руководство Dekstor 2.2"; Filename: "{app}\DEKTOR_2.2_USER_GUIDE.md"
+Name: "{group}\Удалить Dekstor 2.2 Test"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall-v3.ps1"""; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\Dekstor 2.2 Test"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{%USERPROFILE}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DekstorV3Test"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-registry-v3.ps1"" -AppPath ""{app}"""; Flags: runhidden
-Filename: "{app}\{#MyAppExeName}"; Description: "Запустить Dekstor V3 Test"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Запустить Dekstor 2.2 Test"; Flags: nowait postinstall skipifsilent
 
 [Code]
 var
@@ -202,7 +198,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
   begin
-    WizardForm.StatusLabel.Caption := 'Установка Dekstor V3 Test…';
+    WizardForm.StatusLabel.Caption := 'Установка Dekstor 2.2 Test…';
   end;
   if CurStep = ssPostInstall then
   begin

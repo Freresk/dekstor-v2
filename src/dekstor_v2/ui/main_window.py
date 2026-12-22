@@ -115,7 +115,7 @@ class MainWindow(QMainWindow):
         text.setSpacing(0)
         name = QLabel("DEKSTOR")
         name.setObjectName("Brand")
-        version = QLabel("V2 · WINDOWS ASSISTANT")
+        version = QLabel("V2.2 · WINDOWS ASSISTANT")
         version.setObjectName("BrandSub")
         text.addWidget(name)
         text.addWidget(version)

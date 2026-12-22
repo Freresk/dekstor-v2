@@ -36,7 +36,10 @@ def heuristic_hints(
     hints: list[str] = []
 
     if "dekstor" in a or "skydive" in a:
-        hints.append("Активно окно Dekstor — сначала сфокусируй целевое окно (open_app/vision_click по нему).")
+        hints.append(
+            "Активно окно Dekstor — не вызывай vision_click по своему окну; "
+            "uia_click с window=… сам сфокусирует цель (или press_key/open_app tool)."
+        )
     if any(marker in hist for marker in ("экран не изменился", "no visible change", "не дал заметного")):
         hints.append("Экран не изменился после прошлого действия — не повторяй тот же клик; подожди, осмотрись или выбери другой элемент.")
     if "ввод отменен" in hist or "фокус изменился" in hist:
@@ -45,7 +48,10 @@ def heuristic_hints(
     if any(word in t for word in click_words):
         matched = [name for name in names if len(name) >= 3 and _norm(name) in t]
         if matched:
-            hints.append(f"В UIA-списке есть «{matched[0]}» — предпочти tool uia_click с этим name.")
+            hints.append(
+                f"В UIA-списке есть «{matched[0]}» — сразу tool uia_click с этим name "
+                "(он сам фокусирует окно; не трать шаг на vision_click для фокуса)."
+            )
         elif els:
             hints.append(f"В UIA-списке {len(els)} элементов — ищи подходящий по имени; если нет, vision_click.")
     if not els and any(part in a for part in ("chrome", "edge", "yandex", "firefox")):
@@ -121,4 +127,3 @@ class DecisionHelper:
         if advice:
             hints.append(f"Локальная модель: {advice}")
         return hints
-

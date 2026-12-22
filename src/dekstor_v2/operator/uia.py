@@ -217,16 +217,46 @@ def snapshot_window(
             pass
 
 
-def format_snapshot(snapshot: dict[str, Any], limit: int = 36) -> str:
-    """Compact text block for the Skydive prompt."""
+def format_snapshot(snapshot: dict[str, Any], limit: int = 36, task: str = "") -> str:
+    """Compact text block for the Skydive prompt.
+
+    When task text is given, controls whose name occurs in the task are placed
+    first — the model then sees the likely target even in a large Explorer/
+    Word tree (live alpha.53: files were beyond the first 34 controls, so the
+    model wasted several vision_click steps before discovering UIA).
+    """
     elements = list(snapshot.get("elements") or [])
     if not elements:
         reason = snapshot.get("skipped") or "элементы не найдены"
         return f"UIA недоступен для этого окна ({reason}); используй скриншот и vision_click."
+    matched_count = 0
+    if task:
+        import re as _re
+
+        task_norm = _norm(task)
+        tokens = {t for t in _re.findall(r"[a-zа-я0-9]{3,}", task_norm)}
+
+        def _relevance(item: dict[str, Any]) -> tuple[int, int, int]:
+            name_norm = _norm(item.get("name"))
+            if not name_norm or len(name_norm) < 3:
+                return (0, 0, 0)
+            name_tokens = set(_re.findall(r"[a-zа-я0-9]{3,}", name_norm))
+            exact = 2 if name_norm in task_norm else 0
+            overlap = len(name_tokens & tokens)
+            return (exact, overlap, len(name_norm))
+
+        indexed = list(enumerate(elements))
+        scored = [(i, item, _relevance(item)) for i, item in indexed]
+        scored.sort(key=lambda row: (-(row[2][0] * 10 + row[2][1]), row[0]))
+        matched_count = sum(1 for _, _, rel in scored if rel[0] or rel[1])
+        # matched elements first, everything else in original tree order
+        elements = [item for _, item, _ in scored]
     lines = [
         f"Окно UIA «{snapshot.get('window', '')}». Координаты — центр элемента на экране "
         "(используй tool uia_click name=… window=…, не пиксельные координаты):"
     ]
+    if matched_count:
+        lines.append(f"Сначала элементы, подходящие к задаче ({matched_count}); остальные — ниже.")
     for item in elements[:limit]:
         suffix = " [focused]" if item.get("focused") else ""
         lines.append(

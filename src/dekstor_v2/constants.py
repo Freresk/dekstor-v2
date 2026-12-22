@@ -8,8 +8,10 @@ from pathlib import Path
 
 from . import __version__
 
-APP_NAME = "Dekstor V3 Test"
-APP_SHORT_NAME = "Dekstor V3"
+APP_NAME = "Dekstor 2.2 Test"
+APP_SHORT_NAME = "Dekstor 2.2"
+# Internal IDs stay DekstorV3Test for compatibility with the existing test
+# install: config, journal, keyring entry and single-instance mutex keep working.
 APP_ID = "DekstorV3Test"
 VERSION = __version__
 ORGANIZATION = "Dekstor"

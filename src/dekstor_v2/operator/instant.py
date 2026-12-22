@@ -108,6 +108,27 @@ def match_instant(text: str) -> InstantCommand | None:
         if re.match(pattern, low):
             return InstantCommand("key", {"key": key}, summary)
 
+    # --- direct UIA click by visible name and window ---------------------
+    # "нажми кнопку Test UIA в окне UIA Probe Window"
+    # "нажми на файл Alpha.txt в окне V3UiaTest"
+    # This runs without any model call; if the element is not found or
+    # policy needs confirmation, _run_instant returns None and the full
+    # Agent handles it as before.
+    match = re.match(
+        r"^(?:нажми|нажать|кликни|кликнуть)\s+(?:на\s+)?"
+        r"(?:(?:кнопку|файл|папку|пункт|элемент|строку|ссылку|иконку|вкладку)\s+)?"
+        r"(.+?)\s+в\s+окне\s+(.+)$",
+        raw, flags=re.IGNORECASE,
+    )
+    if match:
+        name = _clean(match.group(1))
+        window = _clean(match.group(2))
+        if 1 <= len(name) <= 100 and 2 <= len(window) <= 120:
+            return InstantCommand(
+                "uia_click", {"name": name, "window": window},
+                f"Нажать «{name}» в окне «{window}»",
+            )
+
     # --- open a known application --------------------------------------
     match = re.match(r"^(?:открой|открыть|запусти|запустить|включи|включить|open)\s+(.+)$", low)
     if match:
@@ -152,4 +173,3 @@ def match_instant(text: str) -> InstantCommand | None:
                 return InstantCommand("browser_search", {"query": query, "engine": engine}, f"Найти: {query}")
 
     return None
-

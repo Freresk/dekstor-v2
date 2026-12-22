@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
@@ -20,6 +21,37 @@ from .deepseek import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def pick_ollama_model(selected: str, available: list[str]) -> str:
+    """Return an installed model when the configured one is missing.
+
+    Live finding on the 2.2 test machine: config pointed to qwen2.5:7b /
+    qwen2.5vl:7b, while only ornith:9b and gemma4:e2b were pulled.  Local AI
+    appeared broken until the model was changed manually.  Prefer a fast
+    multimodal model when it is installed; never invent a missing model.
+    """
+    selected = str(selected or "").strip()
+    names = [str(name) for name in (available or []) if str(name).strip()]
+    if not selected or not names or selected in names:
+        return selected
+    # qwen2.5:7b vs qwen2.5:latest style aliases
+    base = selected.casefold()
+    for name in names:
+        if name.casefold() == base or name.casefold().split(":")[0] == base.split(":")[0]:
+            return name
+    preferred = (
+        "gemma4:e2b", "gemma4:latest", "gemma4", "ornith:9b", "ornith:latest",
+        "qwen2.5vl:7b", "qwen2.5:7b", "llava:7b", "llama3.1:8b",
+    )
+    for wanted in preferred:
+        if wanted in names:
+            return wanted
+    for wanted in preferred:
+        for name in names:
+            if name.casefold().split(":")[0] == wanted.casefold().split(":")[0]:
+                return name
+    return names[0]
 
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 _TEXT_SUFFIXES = {
@@ -103,6 +135,9 @@ def _to_tool_calls(raw: Any) -> list[dict[str, Any]]:
 class OllamaClient:
     def __init__(self, config_provider: Callable[[], Any]) -> None:
         self.config_provider = config_provider
+        self._models_cache: list[str] = []
+        self._models_ts = 0.0
+        self._caps_cache: dict[str, set[str]] = {}
 
     def _config(self):
         return self.config_provider()
@@ -121,6 +156,42 @@ class OllamaClient:
                 "Локальная модель Ollama не выбрана. Настройки → ИИ → Ollama."
             )
         return selected
+
+    async def _available_models(self, *, refresh: bool = False) -> list[str]:
+        if self._models_cache and not refresh and (time.monotonic() - self._models_ts) < 30.0:
+            return list(self._models_cache)
+        try:
+            names = await self.list_models()
+        except Exception as exc:
+            log.debug("Ollama model list unavailable: %s", exc)
+            return list(self._models_cache)
+        if names:
+            self._models_cache = list(names)
+            self._models_ts = time.monotonic()
+        return list(names)
+
+    async def _resolve_model(self, model: str | None = None) -> str:
+        selected = self._model(model)
+        names = await self._available_models()
+        picked = pick_ollama_model(selected, names)
+        if picked and picked != selected:
+            log.warning("Ollama: model %r не установлена; использую %r", selected, picked)
+        return picked or selected
+
+    async def _supports_thinking(self, model: str) -> bool:
+        if model in self._caps_cache:
+            return "thinking" in self._caps_cache[model]
+        caps: set[str] = set()
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                response = await client.post(f"{self.base_url()}/api/show", json={"model": model})
+                if response.status_code < 400:
+                    data = response.json()
+                    caps = {str(item) for item in (data.get("capabilities") or [])}
+        except Exception as exc:
+            log.debug("Ollama capabilities unavailable for %s: %s", model, exc)
+        self._caps_cache[model] = caps
+        return "thinking" in caps
 
     async def list_models(self) -> list[str]:
         try:
@@ -192,7 +263,7 @@ class OllamaClient:
         tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[ChatChunk]:
         config = self._config()
-        selected = self._model(model)
+        selected = await self._resolve_model(model)
         payload: dict[str, Any] = {
             "model": selected,
             "messages": _normalize_messages(messages),
@@ -204,6 +275,10 @@ class OllamaClient:
         }
         if tools:
             payload["tools"] = tools
+        if await self._supports_thinking(selected):
+            # Without this, thinking models may spend the whole token budget on
+            # hidden reasoning and return an empty visible answer.
+            payload["think"] = False
         try:
             async with httpx.AsyncClient(timeout=max(10.0, float(config.ai.timeout_seconds) * 3)) as client:
                 async with client.stream(
@@ -257,7 +332,7 @@ class OllamaClient:
         max_tokens: int = 128,
     ) -> str:
         config = self._config()
-        selected = self._model(model)
+        selected = await self._resolve_model(model)
         payload = {
             "model": selected,
             "messages": _normalize_messages(messages),
@@ -268,6 +343,8 @@ class OllamaClient:
                 "num_ctx": 8192,
             },
         }
+        if await self._supports_thinking(selected):
+            payload["think"] = False
         try:
             async with httpx.AsyncClient(timeout=max(10.0, float(config.ai.timeout_seconds) * 3)) as client:
                 response = await client.post(f"{self.base_url()}/api/chat", json=payload)

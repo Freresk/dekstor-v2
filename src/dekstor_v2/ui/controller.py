@@ -39,7 +39,7 @@ from ..nlp.normalizer import phrase_matches, split_triggers, strip_wake_word
 from ..nlp.parser import match_builtin
 from ..operator.agent import V3Operator
 from ..operator.router import operator_hint, should_use_operator
-from ..voice.tts import safe_speech_text
+from ..voice.tts import safe_speech_text, short_action_speech
 from ..voice.worker import WakeWordWorker
 
 log = logging.getLogger(__name__)
@@ -134,6 +134,7 @@ _AI_QUESTION_START = re.compile(
     r"где|когда|сколько|чем|отчего|расскажи|объясни|опиши|сравни|перечисли|"
     r"подскажи|что\s+такое|кто\s+такой|что\s+значит|в\s+ч[её]м\s+разница|"
     r"для\s+чего|из\s+чего|можно\s+ли|стоит\s+ли|правда\s+ли|есть\s+ли|верно\s+ли|"
+    r"ответь|"
     r"напиши|сочини|придумай)\b",
     re.IGNORECASE,
 )
@@ -324,6 +325,12 @@ class AppController(QObject):
             if tray_available:
                 self.tray.show()
                 log.info("Tray icon shown: %s", APP_NAME)
+                # Windows 11 hides new tray icons in the overflow area by
+                # default; promote our own entry and re-add so it is visible
+                # next to the clock.  Retry shortly in case Explorer creates
+                # the NotifyIconSettings entry only after the first show.
+                QTimer.singleShot(900, self.tray.ensure_promoted)
+                QTimer.singleShot(4000, self.tray.ensure_promoted)
             else:
                 self.window.set_tray_available(False)
                 self.tray = None
@@ -807,7 +814,11 @@ class AppController(QObject):
         # Never read long file paths or URLs aloud. The chat still contains
         # the full message; speech gets a short confirmation such as
         # «Открываю» or «Скриншот сохранён».
-        speech = safe_speech_text(message)
+        try:
+            result_steps = list((getattr(result, "data", None) or {}).get("steps") or [])
+        except Exception:
+            result_steps = []
+        speech = short_action_speech(message, success=bool(result.success), steps=result_steps)
         if (
             result.success
             and not has_speak_action
@@ -1692,14 +1703,18 @@ class AppController(QObject):
             execution = ExecutionResult(
                 success=True,
                 message=result.message,
-                data={"details": result.details},
+                data={"details": result.details, "steps": list(result.steps)},
             )
         else:
             execution = ExecutionResult.fail(result.message)
+            try:
+                execution.data = {"steps": list(result.steps)}
+            except Exception:
+                pass
         route = RouteResult(
             kind=RouteKind.BUILTIN,
             text=cleaned,
-            command_name="ИИ-оператор V3",
+            command_name="ИИ-оператор 2.2",
             result=execution,
         )
         self._append_trace(

@@ -571,22 +571,52 @@ def test_skydive_chat_typing_and_send_are_allowed_without_confirmation():
     asyncio.run(scenario())
 
 
-def test_agent_mode_refuses_local_provider_without_calling_deepseek():
+def test_agent_mode_local_uses_ollama_adapter_without_deepseek(monkeypatch):
+    from dekstor_v2.operator.skydive import SkydiveAgent
+
     cfg = _config("local")
 
     class BoomDeepSeek:
         async def complete(self, *a, **k):
-            raise AssertionError("Agent mode must not call DeepSeek in local mode")
+            raise AssertionError("Agent local mode must not call DeepSeek")
 
-    op = V3Operator(config_provider=lambda: cfg, deepseek=BoomDeepSeek(), ollama=object())
+        async def attachment_blocks(self, *a, **k):
+            raise AssertionError("Agent local mode must not call DeepSeek")
 
-    async def scenario():
-        res = await op.run_agent("открой настройки")
-        assert res.success is False
-        assert "DeepSeek" in res.message
-        assert res.steps == ["agent:provider_unsupported"]
+    class FakeOllama:
+        def __init__(self):
+            self.calls = []
 
-    asyncio.run(scenario())
+        async def image_blocks(self, paths):
+            self.calls.append(("image_blocks", list(paths)))
+            return (["ZmFrZQ=="], ["shot"])
+
+        async def complete(self, messages, **kwargs):
+            self.calls.append(("complete", kwargs))
+            return '{"action":"done","summary":"локально готово"}'
+
+    fake = FakeOllama()
+    seen = {}
+
+    async def fake_run(self, goal, **kwargs):
+        seen["llm"] = type(self.deepseek).__name__
+        blocks, _ = await self.deepseek.attachment_blocks(["screen.png"])
+        raw = await self.deepseek.complete(
+            [{"role": "user", "content": blocks}], model="deepseek-flash",
+            max_tokens=900, response_format={"type": "json_object"},
+        )
+        assert "image_url" in str(blocks)
+        assert "локально" in raw
+        return {"success": True, "message": "локально ок", "steps": ["agent:done"],
+                "planner": "v3:skydive", "details": {}}
+
+    monkeypatch.setattr(SkydiveAgent, "run", fake_run)
+    op = V3Operator(config_provider=lambda: cfg, deepseek=BoomDeepSeek(), ollama=fake)
+    res = asyncio.run(op.run_agent("открой настройки"))
+    assert res.success is True and "локально" in res.message
+    assert seen["llm"] == "OllamaSkydiveAdapter"
+    assert any(name == "image_blocks" for name, _ in fake.calls)
+    assert any(name == "complete" for name, _ in fake.calls)
 
 
 def test_skydive_custom_instructions_reach_planner_and_speed(monkeypatch):
@@ -946,6 +976,13 @@ def test_instant_command_matching():
     assert match_instant("открой word создай новый документ") is None
     assert match_instant("открой мир танков и нажми играть") is None
     assert match_instant("Агент: открой Steam") is None
+    uia = match_instant("нажми кнопку Test UIA в окне UIA Probe Window")
+    assert uia and uia.kind == "uia_click"
+    assert uia.args == {"name": "Test UIA", "window": "UIA Probe Window"}
+    uia2 = match_instant("нажми на файл Alpha.txt в окне V3UiaTest")
+    assert uia2 and uia2.kind == "uia_click"
+    assert uia2.args["name"] == "Alpha.txt" and uia2.args["window"] == "V3UiaTest"
+    assert match_instant("открой Steam и нажми кнопку Играть в окне Steam") is None
 
 
 def test_uia_layer_policy_matching_and_prompt():
@@ -978,6 +1015,8 @@ def test_uia_layer_policy_matching_and_prompt():
         raise AssertionError("missing UIA element should raise")
     text = format_snapshot(snap)
     assert "button «Сохранить»" in text and "edit «Поиск»" in text
+    ranked = format_snapshot(snap, limit=3, task="нажми Сохранить")
+    assert ranked.index("«Сохранить»") < ranked.index("«Поиск»")
 
     agent = SkydiveAgent(None, max_steps=12, max_seconds=180)
     out = agent._normalize_tool_args(
@@ -1242,3 +1281,57 @@ def test_progress_diff_detects_small_real_change_but_ignores_taskbar(tmp_path):
     c_img.save(c)
     assert _shots_significantly_different(str(a), str(c)) is False
     assert _shots_significantly_different(str(a), str(a)) is False
+
+
+def test_simple_click_auto_finish_and_repeat_click_limit(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from dekstor_v2.operator import skydive as sk
+
+    assert sk._is_simple_click_task("щёлкни по кнопке Test UIA в окне UIA Probe Window")
+    assert not sk._is_simple_click_task("нажми ОК и открой Word")
+    assert not sk._is_simple_click_task("нажми кнопку Сохранить")
+    assert not sk._is_simple_click_task("просто нажми enter")
+
+    shot = SimpleNamespace(path="fake-shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Word")
+    monkeypatch.setattr(sk, "cursor_pos", lambda: (0, 0))
+    monkeypatch.setattr(sk, "send_click", lambda *a, **k: None)
+    monkeypatch.setattr(sk, "_shots_significantly_different", lambda a, b: True)
+
+    class ClickOnce:
+        def __init__(self):
+            self.calls = 0
+
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls > 1:
+                raise AssertionError("auto-finish should avoid a second model call")
+            return '{"action":"click","x":100,"y":200,"description":"кнопка OK"}'
+
+    llm = ClickOnce()
+    data = asyncio.run(
+        sk.SkydiveAgent(llm, show_overlay=False, auto_finish_click=True).run("щёлкни кнопку OK")
+    )
+    assert data["success"] is True and llm.calls == 1
+    assert "agent:click" in data["steps"] and "agent:auto_done_after_click" in data["steps"]
+
+    class SameTool:
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            return json.dumps({"action": "tool", "name": "uia_click",
+                               "args": {"name": "X", "window": "Word"}})
+
+    data2 = asyncio.run(
+        sk.SkydiveAgent(SameTool(), max_steps=6, show_overlay=False).run("щёлкни X в Word")
+    )
+    assert data2["success"] is False
+    assert "agent:repeat_click_limit" in data2["steps"]
