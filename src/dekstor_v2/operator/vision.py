@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 import pyautogui
 
+from ..constants import cache_dir
 from ..integrations.system.vision import VisionError as LocalVisionError
 from ..integrations.system.vision import capture_window, find_window, reveal_window
 from ..integrations.system.desktop import DesktopShortcutService

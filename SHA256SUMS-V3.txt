@@ -1,1 +1,1 @@
-93b17ce27f0a3d1156ca5204a0ba81ea4f62833c2db792cdcf97d683817a973e  DekstorV3Test-Setup-3.0.0-alpha.34.exe
+9a670b090aea4e56f3021a007fae2acc76e144de9ab433fee230b77b62f68529  DekstorV3Test-Setup-3.0.0-alpha.35.exe
