@@ -1066,6 +1066,13 @@ def test_preview_modes_and_private_capture(monkeypatch):
     private = sk.SkydiveAgent(DoneDeepSeek(), show_overlay=False, private_capture=True)
     data3 = asyncio.run(private.run("проверь"))
     assert data3["success"] is True and seen.get("window") == "Блокнот"
+    # CUA/foreground may be Dekstor's own chat; private mode must fall back to
+    # the target window captured when the user issued the command, not fail or
+    # capture the whole screen.
+    seen.clear()
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Dekstor V3 Test")
+    data4 = asyncio.run(private.run("проверь", target="Блокнот"))
+    assert data4["success"] is True and seen.get("window") == "Блокнот"
 
 
 def test_confirmation_pill_defaults_and_countdown():

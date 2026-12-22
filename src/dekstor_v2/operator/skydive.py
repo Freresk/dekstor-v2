@@ -410,7 +410,17 @@ class SkydiveAgent:
                     if self.private_capture:
                         from .vision import capture_window
 
-                        private_title = active_window_title()
+                        capture_active = active_window_title()
+                        private_title = capture_active
+                        if (
+                            not private_title
+                            or "dekstor" in private_title.casefold()
+                            or "skydive" in private_title.casefold()
+                        ) and target and "dekstor" not in target.casefold():
+                            # The user's target window was active when the command
+                            # started; showing Dekstor's own chat must not defeat
+                            # private capture.  Capture the target window instead.
+                            private_title = target
                         if (
                             not private_title
                             or "dekstor" in private_title.casefold()
@@ -421,6 +431,10 @@ class SkydiveAgent:
                                 "Переключись на нужное окно и повтори."
                             )
                         else:
+                            log.info(
+                                "Skydive private capture: window=%r (active=%r, target=%r)",
+                                private_title, capture_active, target,
+                            )
                             shot = await asyncio.to_thread(capture_window, private_title)
                     else:
                         shot = await asyncio.to_thread(capture_full_screen)
