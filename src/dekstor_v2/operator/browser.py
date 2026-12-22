@@ -194,6 +194,9 @@ class BrowserController:
                 "--disable-background-networking",
                 "--disable-component-update",
                 "--disable-features=Translate,OptimizationHints,MediaRouter",
+                "--test-type",
+                "--window-size=1280,940",
+                "--window-position=320,65",
                 *extra,
                 "--new-window",
                 "about:blank",
@@ -252,6 +255,7 @@ class BrowserController:
         self._recv_task = asyncio.create_task(self._recv_loop())
         await self._cmd("Page.enable")
         await self._cmd("Runtime.enable")
+        await self._bring_to_front()
         log.info("V3 browser launched: profile=%s port=%s", self.profile_dir, port)
 
     def _terminate_process(self) -> None:
@@ -344,6 +348,20 @@ class BrowserController:
         await self._cmd("Page.navigate", {"url": url})
         await self.wait_ready(timeout)
         await self._handle_consent()
+        await self._bring_to_front()
+
+    async def _bring_to_front(self) -> None:
+        """Raise the managed Chrome window above the user's own Chrome.
+
+        Real alpha.40 test: the managed results page was open on the left, but
+        the user's full-screen YouTube window was in front.  The Agent's
+        screenshot showed YouTube and vision_click clicked the wrong window.
+        """
+        try:
+            await self._cmd("Page.bringToFront")
+            await asyncio.sleep(0.25)
+        except Exception:
+            log.debug("Page.bringToFront failed", exc_info=True)
 
     async def _handle_consent(self) -> None:
         try:
@@ -485,6 +503,30 @@ class BrowserController:
             await asyncio.sleep(0.7)
         else:
             found = None
+        if not isinstance(found, dict) or not found.get("href"):
+            # A fresh managed profile has no watch history, so YouTube's home
+            # is often an empty "Попробуйте найти что-нибудь" state (real
+            # alpha.40 test).  Fall back to Trending, then to search results:
+            # both contain ordinary videos that _FIRST_VIDEO_JS can read.
+            for fallback_url in (
+                "https://www.youtube.com/feed/trending",
+                "https://www.youtube.com/results?search_query=%D0%BD%D0%BE%D0%B2%D0%BE%D1%81%D1%82%D0%B8",
+            ):
+                log.info("YouTube home has no videos; fallback to %s", fallback_url)
+                await self.navigate(fallback_url, timeout=20.0)
+                await asyncio.sleep(1.2)
+                await self._handle_consent()
+                for _ in range(10):
+                    try:
+                        found = await self.evaluate(_FIRST_VIDEO_JS)
+                    except Exception:
+                        found = None
+                    if isinstance(found, dict) and found.get("href"):
+                        break
+                    await asyncio.sleep(0.7)
+                if isinstance(found, dict) and found.get("href"):
+                    break
+                found = None
         if not isinstance(found, dict) or not found.get("href"):
             info = await self._page_info()
             raise BrowserError(

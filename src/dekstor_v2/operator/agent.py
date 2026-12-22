@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,6 +88,52 @@ def _desktop_dir() -> Path:
         return Path(os.path.expandvars(str(value)))
     except Exception:
         return Path.home() / "Desktop"
+
+
+_OPEN_RESULT_RE = re.compile(
+    r"(?:откр|перейд|нажм|кликн|ткн|выбер|открыть|перейти|нажать).{0,60}?"
+    r"(?P<ord>перв|1|одн|втор|2|две|трет|3|четверт|4|пят|5|шест|6|седьм|7|восьм|8|девят|9|десят|10)"
+    r".{0,35}?(?:ссылк|результат|сайт|страниц|выдач|пункт)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _open_result_index(text: str) -> int | None:
+    """Parse «открой первую/третью ссылку» into a result index."""
+    match = _OPEN_RESULT_RE.search(text or "")
+    if not match:
+        return None
+    token = match.group("ord").casefold()
+    if token.startswith("перв") or token in {"1", "одн"}:
+        return 1
+    if token.startswith("втор") or token in {"2", "две"}:
+        return 2
+    if token.startswith("трет") or token == "3":
+        return 3
+    if token.startswith("четверт") or token == "4":
+        return 4
+    if token.startswith("пят") or token == "5":
+        return 5
+    if token.startswith("шест") or token == "6":
+        return 6
+    if token.startswith("седьм") or token == "7":
+        return 7
+    if token.startswith("восьм") or token == "8":
+        return 8
+    if token.startswith("девят") or token == "9":
+        return 9
+    if token.startswith("десят") or token == "10":
+        return 10
+    return None
+
+
+def _wants_youtube_first_video(text: str) -> bool:
+    low = (text or "").casefold().replace("ё", "е")
+    if "youtube" not in low and "ютуб" not in low:
+        return False
+    if not any(word in low for word in ("видео", "видио", "ролик", "watch")):
+        return False
+    return bool(re.search(r"(?:перв|1(?!\d)|одно|одно[её]|одну|одно[йе])", low))
 
 
 class V3Operator:
@@ -976,6 +1023,45 @@ class V3Operator:
                 planner="v3:skydive",
                 action="agent",
             )
+        # Deterministic browser follow-ups: when the managed Chrome already
+        # shows a Google/Yandex results page, «открой первую ссылку» must use
+        # open_result(1) rather than a vision click on some other Chrome window
+        # (real alpha.40 test: clicked/closed the wrong window, then failed).
+        if self._browser is not None:
+            index = _open_result_index(goal)
+            if index:
+                try:
+                    opened = await self._browser.open_result(index)
+                    message = (
+                        f"Открыл результат №{index}: «{opened.get('result_title') or opened.get('title')}» — "
+                        f"{opened.get('url')}"
+                    )
+                    log.info("V3 direct browser follow-up: open_result[%s] → %s", index, opened.get("url"))
+                    return OperatorResult(
+                        success=True,
+                        message=message,
+                        steps=[f"browser.open_result_direct[{index}]"],
+                        planner="v3:deterministic",
+                        action="browser_open_result",
+                        details=dict(opened),
+                    )
+                except Exception as exc:
+                    log.info("V3 direct browser follow-up unavailable (%s); using Agent", exc)
+            if _wants_youtube_first_video(goal):
+                try:
+                    ok, message, details, label = await self._execute("youtube_first_video", {}, confirm=confirm)
+                    if ok:
+                        log.info("V3 direct browser follow-up: youtube_first_video → %s", details.get("url"))
+                        return OperatorResult(
+                            success=True,
+                            message=message,
+                            steps=[label],
+                            planner="v3:deterministic",
+                            action="youtube_first_video",
+                            details=dict(details),
+                        )
+                except Exception as exc:
+                    log.info("V3 direct youtube_first_video unavailable (%s); using Agent", exc)
         async def _tool_executor(name: str, args: dict[str, Any]) -> tuple[bool, str]:
             try:
                 ok, message, _details, _label = await self._execute(name, dict(args), confirm=confirm)

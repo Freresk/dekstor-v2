@@ -852,3 +852,15 @@ def test_desktop_dir_is_real_shell_desktop():
     desk = _desktop_dir()
     assert desk.name.casefold() == "desktop"
     assert desk.is_dir()
+
+
+def test_browser_followup_routing_helpers():
+    from dekstor_v2.operator.agent import _open_result_index, _wants_youtube_first_video
+
+    assert _open_result_index("открой теперь первую ссылку") == 1
+    assert _open_result_index("открой третью ссылку в выдаче") == 3
+    assert _open_result_index("нажми 2-й результат") == 2
+    assert _open_result_index("открой сайт example.com") is None
+    assert _wants_youtube_first_video("открой браузер гугл хром зайди в ютуб и открой 1 видио")
+    assert _wants_youtube_first_video("включи первое видео на YouTube")
+    assert not _wants_youtube_first_video("открой YouTube")

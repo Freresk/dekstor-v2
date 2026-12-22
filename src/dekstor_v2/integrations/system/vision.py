@@ -129,6 +129,11 @@ def find_window(title: str) -> tuple[int, str] | None:
     if not wanted:
         return None
     matches: list[tuple[int, str, bool]] = []
+    foreground = 0
+    try:
+        foreground = int(win32gui.GetForegroundWindow() or 0)
+    except Exception:
+        pass
 
     def _callback(hwnd, _extra) -> None:
         try:
@@ -143,7 +148,18 @@ def find_window(title: str) -> tuple[int, str] | None:
     win32gui.EnumWindows(_callback, None)
     if not matches:
         return None
-    matches.sort(key=lambda item: (item[2], item[1].casefold() != wanted, len(item[1])))
+    # Prefer the Chrome window the user/Agent is actually looking at.  With
+    # several Chrome windows ("YouTube – Google Chrome", "доктор дум – Поиск
+    # в Google – Google Chrome") sorting by title length picked YouTube and
+    # vision_click looked at the wrong window.
+    matches.sort(
+        key=lambda item: (
+            item[2],
+            item[0] != foreground,
+            item[1].casefold() != wanted,
+            len(item[1]),
+        )
+    )
     hwnd, text, _iconic = matches[0]
     return int(hwnd), text
 
@@ -188,9 +204,14 @@ def reveal_window(title: str) -> tuple[int, str] | None:
     win32gui.EnumWindows(_callback, None)
     if not matches:
         return None
+    foreground = 0
+    try:
+        foreground = int(win32gui.GetForegroundWindow() or 0)
+    except Exception:
+        pass
     # Prefer an already visible non-minimized window, otherwise restore the
     # minimized one (largest area among iconic windows has no meaning here).
-    matches.sort(key=lambda item: (0 if not item[3] else 1, -item[2]))
+    matches.sort(key=lambda item: (1 if item[3] else 0, 0 if item[0] == foreground else 1, -item[2]))
     hwnd, text, _area, _iconic = matches[0]
     try:
         if win32gui.IsIconic(hwnd):
