@@ -73,6 +73,22 @@ def _active_window_title() -> str:
         return ""
 
 
+def _desktop_dir() -> Path:
+    """Real shell Desktop (OneDrive-redirected on this PC), not %USERPROFILE%\\Desktop."""
+    try:
+        import os
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        ) as key:
+            value, _kind = winreg.QueryValueEx(key, "Desktop")
+        return Path(os.path.expandvars(str(value)))
+    except Exception:
+        return Path.home() / "Desktop"
+
+
 class V3Operator:
     """Single-brain operator for the experimental V3 build.
 
@@ -477,7 +493,12 @@ class V3Operator:
             raise OperatorVisionError("Не указан путь для сохранения.")
         target = Path(raw).expanduser()
         if not target.is_absolute():
-            target = Path.home() / "Desktop" / target
+            target = _desktop_dir() / target
+        # Word/Agent often writes C:\Users\PC\Desktop; on this PC the visible
+        # shell Desktop is redirected to OneDrive\Desktop.  Resolve to the real
+        # Desktop so the file is actually visible to the user.
+        if target.parent == Path.home() / "Desktop":
+            target = _desktop_dir() / target.name
         active = window or _active_window_title()
         low = (active or "").casefold()
         is_excel = any(key in low for key in ("excel", "эксель", "книга"))

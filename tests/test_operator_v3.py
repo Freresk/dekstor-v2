@@ -842,3 +842,11 @@ def test_general_questions_go_to_fast_ai_chat_not_agent():
         "что такое Word?",
     ):
         assert not is_general_ai_question(text), text
+
+
+def test_desktop_dir_is_real_shell_desktop():
+    from dekstor_v2.operator.agent import _desktop_dir
+
+    desk = _desktop_dir()
+    assert desk.name.casefold() == "desktop"
+    assert desk.is_dir()
