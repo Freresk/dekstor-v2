@@ -1,6 +1,6 @@
 # Dekstor V3 Test — руководство тестовой версии
 
-Версия: **3.0.0-alpha.46**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
+Версия: **3.0.0-alpha.47**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
 
 ## Что уже есть в этой alpha
 
@@ -210,6 +210,12 @@
   - клавиши: «нажми ctrl+s/z/y/l/t/c/v», «нажми escape/enter», «следующая/предыдущая вкладка» → `press_key` только в целевом не-Dekstor окне и после safety-проверки.
   - Сложные и составные фразы («открой word создай…», «открой танки и нажми играть», «Агент: …») не перехватываются — идут обычным Агентом.
 - **alpha.46 — живая проверка (Medium):** «открой калькулятор» → `planner=v3:instant`, 4.9 с (запуск UWP + ожидание окна), Калькулятор открыт; «найди в яндексе доктор дум» → `v3:instant`, 5.4 с, в **существующем** Chrome открыта выдача Яндекса (без нового окна и без вызова DeepSeek); «открой теперь первую ссылку» → детерминированный `browser.open_result_existing[1]`, открылась статья о Докторе Думе (14 с с повтором CloudVision). Лог: `.v3video6/alpha46-instant-live.log`.
+- **alpha.47 — UIA-слой целей (идея Opensky/localdive/Open Skydive):**
+  - Новый `operator/uia.py`: бюджетный снимок **UI Automation** активного окна (`snapshot_window`): видимые включённые контролы ролей button/link/edit/checkbox/radio/combobox/listitem/menuitem/tab/treeitem/dataitem с именем, ролью и центром; парольные и offscreen-контролы исключены; лимит 45 элементов, глубина 8, время ~0.55 с, COM в рабочем потоке. Chromium-браузеры и игры пропускаются (у них нет полезного UIA-дерева; там Vision).
+  - Блок «Элементы UI Automation» добавляется в контекст каждого шага Skydive. Агент по промпту сначала использует **`tool uia_click`** (`name`, `window`, опционально `role`/`nth`), если элемент есть в списке; иначе — `vision_click`/пиксели (fallback).
+  - `uia_click` в политике проходит те же запреты/подтверждения, что vision_click (нельзя нажать «Удалить», «Оплатить» и т. п.); окно фокусируется и проверяется перед SendInput-кликом по центру UIA-контрола; при ошибке UIA агент возвращается к Vision.
+  - 42 операторских теста (новые: политика uia_click, выбор/форматирование элементов, промпт).
+- **alpha.47 — живая проверка (Medium):** на тестовом WinForms-окне «UIA Probe Window» команда «нажми кнопку Test UIA…» → DeepSeek получил список UIA (`button «Test UIA»`), выбрал **`tool uia_click`** (а не vision_click/координаты), V3 нашёл контрол (x=1302,y=695), сфокусировал окно, кликнул SendInput; заголовок окна сменился на «UIA Probe Window - clicked», на форме появилось «Clicked via UIA»; **success 5.6 с**. Важно: из низкоцелостного DSH тот же UIA-снимок пуст — слой работает именно в Medium-процессе V3. Лог: `.v3video6/alpha47-uia-live.log`.
 - Автотесты: **112 passed** (полный прогон после исправлений alpha.8).
 - Вживую:
   - DeepSeek-планировщик корректно определяет действия: `web_search_open_first`, `browser_search`, `browser_open_result`, `discord_toggle_mic off`, `youtube_first_video`, `tanks_launch_play`, `chat`, `unsupported` для выключения ПК.
@@ -246,6 +252,6 @@
 ## Файлы
 
 - План: `V3_TEST_VERSION_PLAN.md`.
-- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.46.exe`.
+- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.47.exe`.
 - Лог: `<папка установки>\data\logs\dekstor.log` (текущая тестовая установка — `.v3install\data\logs\dekstor.log`).
 - Конфиг: `<папка установки>\data\config.json`.

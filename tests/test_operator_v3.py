@@ -946,3 +946,47 @@ def test_instant_command_matching():
     assert match_instant("открой word создай новый документ") is None
     assert match_instant("открой мир танков и нажми играть") is None
     assert match_instant("Агент: открой Steam") is None
+
+
+def test_uia_layer_policy_matching_and_prompt():
+    from dekstor_v2.operator.skydive import SkydiveAgent, _SYSTEM_PROMPT
+    from dekstor_v2.operator.uia import UIAError, format_snapshot, select_element
+
+    assert evaluate_operator_action("uia_click", description="Сохранить").allowed
+    denied = evaluate_operator_action("uia_click", description="Удалить файл")
+    assert not denied.allowed
+    assert not evaluate_operator_action("uia_click", description="Оплатить заказ").allowed
+    assert evaluate_operator_action("uia_click", description="Выключить микрофон").allowed
+
+    snap = {
+        "window": "Документ1 - Word",
+        "elements": [
+            {"idx": 1, "name": "Сохранить", "role": "button", "x": 10, "y": 20},
+            {"idx": 2, "name": "Сохранить как", "role": "button", "x": 30, "y": 20},
+            {"idx": 3, "name": "Поиск", "role": "edit", "x": 50, "y": 20},
+        ],
+        "truncated": False,
+    }
+    assert select_element(snap, "Сохранить")["x"] == 10
+    assert select_element(snap, "Поиск", role="edit")["x"] == 50
+    assert select_element(snap, "сохран")["idx"] == 1
+    try:
+        select_element(snap, "Печать")
+    except UIAError:
+        pass
+    else:
+        raise AssertionError("missing UIA element should raise")
+    text = format_snapshot(snap)
+    assert "button «Сохранить»" in text and "edit «Поиск»" in text
+
+    agent = SkydiveAgent(None, max_steps=12, max_seconds=180)
+    out = agent._normalize_tool_args(
+        "uia_click", {"name": "Библиотека"}, {"description": "Открыть библиотеку Steam"}, "Steam"
+    )
+    assert out["name"] == "Библиотека"
+    assert out["window"] == "Steam"
+    prompt = _SYSTEM_PROMPT.format(
+        task="нажми Сохранить", target="Word", width=1920, height=1080, active="Документ1 - Word",
+        history="", extra="", custom="", elements=text,
+    )
+    assert "Элементы UI Automation" in prompt and "Сохранить" in prompt

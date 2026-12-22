@@ -821,6 +821,30 @@ class V3Operator:
             if path.exists():
                 raise OperatorVisionError("Объект всё ещё существует после удаления в Корзину.")
             return True, f"Удалил {label} «{path.name}» в Корзину (восстановимо).", {"path": str(path), "recycled": True}, "file.delete"
+        if action == "uia_click":
+            from .uia import UIAError, click_by_name
+
+            name = str(args.get("name") or args.get("label") or args.get("text") or "").strip()
+            if not name:
+                raise OperatorVisionError("uia_click: не указано имя элемента UIA.")
+            window = str(args.get("window") or "").strip() or _active_window_title()
+            role = str(args.get("role") or "").strip()
+            try:
+                nth = int(args.get("nth") or args.get("index") or 1)
+            except (TypeError, ValueError):
+                nth = 1
+            try:
+                found = await asyncio.to_thread(click_by_name, name, window, role, nth)
+            except UIAError as exc:
+                raise OperatorVisionError(
+                    f"UIA-клик не выполнен: {exc}. При необходимости используй vision_click по скриншоту."
+                ) from exc
+            message = (
+                f"Нажал через UI Automation: {found.get('role')} «{found.get('name')}» "
+                f"в окне «{found.get('window')}» (без угадывания координат)."
+            )
+            log.info("V3 uia_click: %r in %r → %s", name, found.get("window"), found)
+            return True, message, dict(found), "uia.click"
         if action == "open_app":
             name = str(args.get("name") or "").strip()
             if not name:

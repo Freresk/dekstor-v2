@@ -31,6 +31,7 @@ SKILL_CLASSES: dict[str, ActionClass] = {
     "discord_toggle_deafen": ActionClass.REVERSIBLE,
     "tanks_launch_play": ActionClass.REVERSIBLE,
     "vision_click": ActionClass.REVERSIBLE,
+    "uia_click": ActionClass.REVERSIBLE,
     "type_text": ActionClass.REVERSIBLE,
     "press_key": ActionClass.REVERSIBLE,
     "open_app": ActionClass.REVERSIBLE,
@@ -183,7 +184,7 @@ def evaluate_operator_action(
                 needs_confirmation=True,
                 reason="Нажатие этой клавиши/комбинации требует подтверждения.",
             )
-    if name == "vision_click":
+    if name in {"vision_click", "uia_click"}:
         # Discord mic/headphone toggle is a reversible, explicitly requested
         # action (and the profile/tool path is confirm-free).  Clicking the
         # mute/deafen icon was being treated as "выключить" → dangerous and
