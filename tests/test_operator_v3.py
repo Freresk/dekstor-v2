@@ -1066,3 +1066,18 @@ def test_preview_modes_and_private_capture(monkeypatch):
     private = sk.SkydiveAgent(DoneDeepSeek(), show_overlay=False, private_capture=True)
     data3 = asyncio.run(private.run("проверь"))
     assert data3["success"] is True and seen.get("window") == "Блокнот"
+
+
+def test_confirmation_pill_defaults_and_countdown():
+    from dekstor_v2.ui.controller import (
+        CONFIRM_TIMEOUT_SECONDS,
+        ConfirmationRequest,
+        _confirmation_countdown_text,
+    )
+
+    req = ConfirmationRequest("t", "text")
+    assert req.result is False and req.timed_out is False and req.request_id == ""
+    assert CONFIRM_TIMEOUT_SECONDS == 30
+    text = _confirmation_countdown_text("a1b2c3", 30)
+    assert "Одноразовое подтверждение a1b2c3" in text and "30 с" in text
+    assert "0 с" in _confirmation_countdown_text("a1b2c3", -5)

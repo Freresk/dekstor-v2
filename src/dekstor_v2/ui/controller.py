@@ -90,6 +90,18 @@ class ConfirmationRequest:
     text: str
     event: threading.Event = field(default_factory=threading.Event)
     result: bool = False
+    request_id: str = ""
+    created_at: float = 0.0
+    timed_out: bool = False
+
+
+CONFIRM_TIMEOUT_SECONDS = 30
+
+
+def _confirmation_countdown_text(request_id: str, seconds_left: int) -> str:
+    """Single-use, target-bound confirmation caption shown inside the dialog."""
+    remaining = max(0, int(seconds_left))
+    return f"Одноразовое подтверждение {request_id or '—'} · Осталось: {remaining} с"
 
 
 def should_show_activity(route) -> bool:
@@ -1643,7 +1655,7 @@ class AppController(QObject):
             cleaned,
             target=target,
             source=source,
-            confirm=self._confirm_async,
+            confirm=getattr(self, "_confirm_v3_local", self._confirm_async),
         )
         # Skill details often contain their own "message" key (Discord, Tanks,
         # local vision).  Pass them under ``data`` instead of splatting them
@@ -2263,6 +2275,11 @@ class AppController(QObject):
             request.result = False
             request.event.set()
             return
+        import time as _time
+        import uuid
+
+        request.request_id = request.request_id or uuid.uuid4().hex[:10]
+        request.created_at = _time.monotonic()
         # Parentless + topmost: the confirmation must appear above the app the
         # user is actually working in, even when Dekstor is behind it, minimized
         # or hidden to the tray.
@@ -2272,7 +2289,7 @@ class AppController(QObject):
         box.setIcon(QMessageBox.Icon.Warning)
         box.setText(text)
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        box.button(QMessageBox.StandardButton.Yes).setText("Подтвердить")
+        box.button(QMessageBox.StandardButton.Yes).setText("Разрешить один раз")
         box.button(QMessageBox.StandardButton.No).setText("Отмена")
         box.setDefaultButton(QMessageBox.StandardButton.No)
         box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
@@ -2305,7 +2322,40 @@ class AppController(QObject):
                 log.debug("Could not force confirmation to foreground", exc_info=True)
 
         QTimer.singleShot(0, _front)
-        request.result = box.exec() == QMessageBox.StandardButton.Yes
+        deadline = _time.monotonic() + CONFIRM_TIMEOUT_SECONDS
+        box.setInformativeText(
+            _confirmation_countdown_text(request.request_id, CONFIRM_TIMEOUT_SECONDS)
+        )
+        timer = QTimer(box)
+        timer.setInterval(500)
+
+        def _tick() -> None:
+            left = max(0, int(deadline - _time.monotonic() + 0.999))
+            try:
+                box.setInformativeText(_confirmation_countdown_text(request.request_id, left))
+            except Exception:
+                pass
+            if left <= 0:
+                timer.stop()
+                request.timed_out = True
+                try:
+                    box.done(int(QMessageBox.StandardButton.No))
+                except Exception:
+                    box.reject()
+
+        timer.timeout.connect(_tick)
+        timer.start()
+        try:
+            request.result = box.exec() == QMessageBox.StandardButton.Yes
+        finally:
+            timer.stop()
+        if request.timed_out:
+            request.result = False
+        log.info(
+            "Confirmation %s (%s): %s",
+            request.request_id, title,
+            "approved once" if request.result else ("timed out" if request.timed_out else "cancelled"),
+        )
         # Return focus to the window the user was working in, so a following
         # click/type step does not land in Dekstor or another app.
         QTimer.singleShot(80, self._restore_target_window)
@@ -2320,11 +2370,23 @@ class AppController(QObject):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self._confirm_blocking, title, text)
 
+    async def _confirm_v3_local(self, title: str, text: str) -> bool:
+        """V3 confirmations are local-only: VK/MCP/other remote callers cannot approve.
+
+        The owner must click «Разрешить один раз» on the PC within 30 seconds;
+        the dialog is single-use and bound to the exact action/target text.
+        """
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, self._confirm_blocking, title, text)
+
     def _confirm_blocking(self, title: str, text: str) -> bool:
         request = ConfirmationRequest(title, text)
         self.confirm_requested.emit(title, text, request)
-        if not request.event.wait(180):
+        if not request.event.wait(CONFIRM_TIMEOUT_SECONDS + 10):
             log.warning("Confirmation timed out")
+            return False
+        if request.timed_out:
+            log.info("Confirmation %s timed out after %s s", request.request_id, CONFIRM_TIMEOUT_SECONDS)
             return False
         return request.result
 

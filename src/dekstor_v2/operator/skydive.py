@@ -914,6 +914,8 @@ class SkydiveAgent:
             description = f"Скопировать: {args.get('source') or '?'} → {args.get('destination') or '?'}"
         elif name == "explorer_open":
             description = f"Открыть папку в Проводнике: {args.get('path') or args.get('folder') or '?'}"
+        elif name == "close_app":
+            description = f"Закрыть окно/приложение: {args.get('name') or args.get('app') or args.get('target') or '?'}"
         window = str(args.get("window") or active or "")
         decision = evaluate_operator_action(name, description=description, window=window)
         if not decision.allowed:

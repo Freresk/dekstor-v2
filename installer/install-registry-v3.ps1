@@ -6,7 +6,7 @@ $ErrorActionPreference = 'SilentlyContinue'
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DekstorV3Test'
 New-Item -Path $key -Force | Out-Null
 Set-ItemProperty -Path $key -Name DisplayName -Value 'Dekstor V3 Test' -Type String
-Set-ItemProperty -Path $key -Name DisplayVersion -Value '3.0.0-alpha.49' -Type String
+Set-ItemProperty -Path $key -Name DisplayVersion -Value '3.0.0-alpha.50' -Type String
 Set-ItemProperty -Path $key -Name Publisher -Value 'Dekstor' -Type String
 Set-ItemProperty -Path $key -Name InstallLocation -Value $AppPath -Type String
 Set-ItemProperty -Path $key -Name DisplayIcon -Value (Join-Path $AppPath 'DekstorV3Test.exe') -Type String
