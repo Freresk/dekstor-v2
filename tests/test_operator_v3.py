@@ -1008,3 +1008,61 @@ def test_focus_guard_and_click_signature():
     assert a != _click_signature("click", {"x": 300, "y": 400})
     assert _click_signature("tool", {}, "uia_click", {"name": "Сохранить", "window": "Word"}) == \
         _click_signature("tool", {}, "uia_click", {"name": "сохранить", "window": "word"})
+
+
+def test_preview_modes_and_private_capture(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from dekstor_v2.operator import skydive as sk
+    from dekstor_v2.settings.config import OperatorConfig
+
+    assert OperatorConfig(mode="dry_run", private_capture=True).private_capture
+    assert set(OperatorConfig.model_fields["mode"].annotation.__args__) == {
+        "manage", "recommend", "dry_run", "guide"
+    }
+    assert not evaluate_operator_action("vision_click", mode="dry_run", description="Сохранить").allowed
+    assert not evaluate_operator_action("press_key", mode="guide", description="ctrl+s").allowed
+
+    class FakeDeepSeek:
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            return '{"action":"click","x":100,"y":200,"description":"кнопка"}'
+
+    shot = SimpleNamespace(path="fake-shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Блокнот")
+    called = {"click": 0}
+    monkeypatch.setattr(sk, "send_click", lambda *a, **k: called.__setitem__("click", called["click"] + 1))
+    monkeypatch.setattr(sk, "cursor_pos", lambda: (0, 0))
+
+    dry = sk.SkydiveAgent(FakeDeepSeek(), show_overlay=False, dry_run=True)
+    data = asyncio.run(dry.run("нажми кнопку"))
+    assert data["success"] is True
+    assert "dry-run" in data["message"].casefold() and "не выполнено" in data["message"].casefold()
+    assert "dry_run:preview" in data["steps"] and called["click"] == 0
+
+    guide = sk.SkydiveAgent(FakeDeepSeek(), show_overlay=False, guide_only=True)
+    data2 = asyncio.run(guide.run("покажи кнопку"))
+    assert data2["success"] is True and "guide" in data2["message"].casefold()
+    assert "guide:preview" in data2["steps"] and called["click"] == 0
+
+    class DoneDeepSeek(FakeDeepSeek):
+        async def complete(self, messages, **kwargs):
+            return '{"action":"done","summary":"ок"}'
+
+    private_shot = SimpleNamespace(path="private-shot.png", width=800, height=600, left=10, top=20)
+    seen = {}
+    def fake_capture_window(title):
+        seen["window"] = title
+        return private_shot
+    import dekstor_v2.operator.vision as op_vision
+    monkeypatch.setattr(op_vision, "capture_window", fake_capture_window)
+    def no_full(**k):
+        raise AssertionError("full-screen capture must not be used in private mode")
+    monkeypatch.setattr(sk, "capture_full_screen", no_full)
+    private = sk.SkydiveAgent(DoneDeepSeek(), show_overlay=False, private_capture=True)
+    data3 = asyncio.run(private.run("проверь"))
+    assert data3["success"] is True and seen.get("window") == "Блокнот"

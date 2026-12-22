@@ -138,6 +138,12 @@ def evaluate_operator_action(
             action_class=ActionClass.FORBIDDEN,
             reason=f"Навык «{action}» не разрешён ИИ.",
         )
+    if mode in {"dry_run", "guide"}:
+        return PolicyDecision(
+            allowed=False,
+            action_class=action_class,
+            reason="Режим предпросмотра (dry-run/guide): действия не выполняются.",
+        )
     if action_class >= ActionClass.SYSTEM:
         return PolicyDecision(
             allowed=False,

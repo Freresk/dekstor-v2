@@ -1221,7 +1221,17 @@ class SettingsDialog(QDialog):
         self.operator_mode_combo = QComboBox()
         self.operator_mode_combo.addItem("Умное управление (безопасные действия выполняются)", "manage")
         self.operator_mode_combo.addItem("Только рекомендации (ИИ ничего не нажимает)", "recommend")
+        self.operator_mode_combo.addItem("Пробный запуск (dry-run) — показать, что сделал бы, ничего не нажимая", "dry_run")
+        self.operator_mode_combo.addItem("Только показ (guide) — указывать элементы, не нажимая", "guide")
         form.addRow("Режим:", self.operator_mode_combo)
+        self.operator_private_capture_check = QCheckBox(
+            "Приватный захват: Агент видит только активное окно, а не весь экран"
+        )
+        self.operator_private_capture_check.setToolTip(
+            "В скриншоты для ИИ попадает только выбранное окно; другие вкладки, чаты и файлы "
+            "не отправляются. Задачи, где нужно видеть два окна сразу, в этом режиме недоступны."
+        )
+        form.addRow("", self.operator_private_capture_check)
         self.operator_engine_combo = QComboBox()
         self.operator_engine_combo.addItem("Google", "google")
         self.operator_engine_combo.addItem("Яндекс", "yandex")
@@ -2313,6 +2323,9 @@ class SettingsDialog(QDialog):
             self.operator_provider_combo.setCurrentIndex(max(0, provider_index))
             mode_index = self.operator_mode_combo.findData(getattr(operator, "mode", "manage"))
             self.operator_mode_combo.setCurrentIndex(max(0, mode_index))
+            self.operator_private_capture_check.setChecked(
+                bool(getattr(operator, "private_capture", False))
+            )
             engine_index = self.operator_engine_combo.findData(
                 getattr(operator, "web_engine", "google")
             )
@@ -2452,6 +2465,7 @@ class SettingsDialog(QDialog):
                 "enabled": self.operator_enabled_check.isChecked(),
                 "provider": self.operator_provider_combo.currentData() or "deepseek",
                 "mode": self.operator_mode_combo.currentData() or "manage",
+                "private_capture": self.operator_private_capture_check.isChecked(),
                 "web_engine": self.operator_engine_combo.currentData() or "google",
                 "agent_default": self.agent_default_check.isChecked(),
                 "agent_action_speed": self.agent_speed_combo.currentData() or "balanced",

@@ -1224,7 +1224,7 @@ class V3Operator:
             result.message = "Пустая задача для ИИ-оператора."
             return result
         instant = match_instant(text)
-        if instant is not None:
+        if instant is not None and mode == "manage":
             instant_result = await self._run_instant(
                 instant, target=target, confirm=confirm, mode=mode, source=source
             )
@@ -1243,7 +1243,7 @@ class V3Operator:
                 return await self.run_agent(agent_task, target=target, source=source, confirm=confirm)
             if (
                 bool(getattr(op, "agent_default", True))
-                and mode == "manage"
+                and mode in {"manage", "dry_run", "guide"}
                 and not is_chat_only_task(text)
             ):
                 return await self.run_agent(text, target=target, source=source, confirm=confirm)
@@ -1252,6 +1252,18 @@ class V3Operator:
             result.planner = planner
             action = str(plan.get("action") or "")
             args = dict(plan.get("args") or {})
+            if mode in {"dry_run", "guide"} and action not in {"clarify", "chat", "explain", "unsupported"}:
+                try:
+                    plan_text = action_description(action, args)
+                except Exception:
+                    plan_text = action
+                prefix = "Пробный режим (dry-run)" if mode == "dry_run" else "Режим GUIDE (только показ)"
+                result.success = True
+                result.message = f"{prefix}: {plan_text}. Действие НЕ выполнено."
+                result.action = action
+                result.steps.append("dry_run:preview" if mode == "dry_run" else "guide:preview")
+                result.details = {"planned_action": plan}
+                return result
             # Safety/state correction: a bare "найди в поиске X" must leave
             # the results page open for a follow-up "открой третью ссылку".
             if action == "web_search_open_first":
@@ -1531,7 +1543,7 @@ class V3Operator:
         self._goal = goal
         op = self._operator_config()
         mode = str(getattr(op, "mode", "manage") or "manage")
-        if mode != "manage":
+        if mode == "recommend":
             return OperatorResult(
                 success=False,
                 message=(
@@ -1542,6 +1554,8 @@ class V3Operator:
                 planner="v3:skydive",
                 action="agent",
             )
+        if mode not in {"manage", "dry_run", "guide"}:
+            mode = "manage"
         provider = str(getattr(op, "provider", "deepseek") or "deepseek").casefold()
         if provider != "deepseek":
             return OperatorResult(
@@ -1554,7 +1568,7 @@ class V3Operator:
                 planner="v3:skydive",
                 action="agent",
             )
-        if _wants_youtube_first_video(goal):
+        if mode == "manage" and _wants_youtube_first_video(goal):
             try:
                 ok, message, details, label = await self._execute("youtube_first_video", {}, confirm=confirm)
                 if ok:
@@ -1570,7 +1584,7 @@ class V3Operator:
             except Exception as exc:
                 log.info("V3 direct youtube_first_video unavailable (%s); using Agent", exc)
         index = _open_result_index(goal)
-        if index and self._external_chrome_search:
+        if mode == "manage" and index and self._external_chrome_search:
             external_search = dict(self._external_chrome_search)
             try:
                 desc = (
@@ -1601,7 +1615,7 @@ class V3Operator:
         # shows a Google/Yandex results page, «открой первую ссылку» must use
         # open_result(1) rather than a vision click on some other Chrome window
         # (real alpha.40 test: clicked/closed the wrong window, then failed).
-        if self._browser is not None and not self._external_chrome_search:
+        if mode == "manage" and self._browser is not None and not self._external_chrome_search:
             if index:
                 try:
                     opened = await self._browser.open_result(index)
@@ -1641,6 +1655,9 @@ class V3Operator:
             action_speed=str(getattr(op, "agent_action_speed", "balanced") or "balanced"),
             custom_instructions=str(getattr(op, "agent_custom_instructions", "") or ""),
             tool_executor=_tool_executor,
+            dry_run=(mode == "dry_run"),
+            guide_only=(mode == "guide"),
+            private_capture=bool(getattr(op, "private_capture", False)),
         )
         data = await agent.run(goal, target=target, confirm=confirm)
         result = OperatorResult(

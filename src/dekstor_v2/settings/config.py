@@ -206,7 +206,10 @@ class OperatorConfig(_Section):
 
     enabled: bool = True
     provider: Literal["deepseek", "local", "hybrid"] = "deepseek"
-    mode: Literal["manage", "recommend"] = "manage"
+    mode: Literal["manage", "recommend", "dry_run", "guide"] = "manage"
+    # Capture only the active window for the Agent (private mode): other
+    # windows/chats/files are never included in screenshots sent to the model.
+    private_capture: bool = False
     web_engine: Literal["google", "yandex"] = "google"
     max_steps: int = Field(default=6, ge=1, le=16)
     max_seconds: float = Field(default=90.0, ge=10.0, le=300.0)

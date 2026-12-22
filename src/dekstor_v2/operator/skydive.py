@@ -261,14 +261,20 @@ class SkydiveAgent:
         action_speed: str = "balanced",
         custom_instructions: str = "",
         tool_executor: Any | None = None,
+        dry_run: bool = False,
+        guide_only: bool = False,
+        private_capture: bool = False,
     ):
         self.deepseek = deepseek
         self.max_steps = max(1, min(int(max_steps), 20))
-        self.max_seconds = max(20, min(int(max_seconds), 300))
+        self.max_seconds = max(20, min(int(max_seconds), 600))
         self.show_overlay = show_overlay
         self.action_speed = action_speed if action_speed in {"deliberate", "balanced", "fast"} else "balanced"
         self.custom_instructions = (custom_instructions or "").strip()
         self.tool_executor = tool_executor
+        self.dry_run = bool(dry_run)
+        self.guide_only = bool(guide_only)
+        self.private_capture = bool(private_capture)
 
     def _pace(self, seconds: float) -> float:
         factor = {"deliberate": 1.7, "balanced": 1.0, "fast": 0.5}.get(self.action_speed, 1.0)
@@ -289,6 +295,17 @@ class SkydiveAgent:
             raise OperatorVisionError("DeepSeek-клиент недоступен для режима Агент.")
         blocks, _uploaded = await self.deepseek.attachment_blocks([str(shot.path)])
         hist = "\n".join(history[-8:]) if history else "(пока нет)"
+        extra_parts = list(extras or [])
+        if self.dry_run:
+            extra_parts.append(
+                "РЕЖИМ DRY-RUN: предложи ОДНО следующее действие; система покажет его пользователю "
+                "и НИЧЕГО НЕ ВЫПОЛНИТ. Не нажимай и не запускай инструменты."
+            )
+        elif self.guide_only:
+            extra_parts.append(
+                "РЕЖИМ GUIDE: НЕ нажимай, не печатай, не запускай инструменты; верни point/explain/draw "
+                "с пояснением, где находится нужный элемент."
+            )
         prompt = _SYSTEM_PROMPT.format(
             task=task,
             target=target or "не указана",
@@ -296,7 +313,7 @@ class SkydiveAgent:
             height=shot.height,
             active=active or "не определено",
             history=hist,
-            extra="; ".join(extras or []) or "(нет)",
+            extra="; ".join(extra_parts) or "(нет)",
             custom=self.custom_instructions or "(нет)",
             elements=elements or "(UIA-элементы недоступны — используй скриншот и vision_click.)",
         )
@@ -386,9 +403,35 @@ class SkydiveAgent:
                     overlay.set_status(f"Шаг {min(step, self.max_steps)}/{self.max_steps}: смотрю экран…")
                     overlay.hide_for_capture()
                 await asyncio.sleep(0.05)
-                shot = await asyncio.to_thread(capture_full_screen)
-                if overlay is not None:
-                    overlay.show_after_capture()
+                capture_error = ""
+                try:
+                    if self.private_capture:
+                        from .vision import capture_window
+
+                        private_title = active_window_title()
+                        if (
+                            not private_title
+                            or "dekstor" in private_title.casefold()
+                            or "skydive" in private_title.casefold()
+                        ):
+                            capture_error = (
+                                "Приватный режим: активное окно — Dekstor или не определено. "
+                                "Переключись на нужное окно и повтори."
+                            )
+                        else:
+                            shot = await asyncio.to_thread(capture_window, private_title)
+                    else:
+                        shot = await asyncio.to_thread(capture_full_screen)
+                except Exception as exc:
+                    capture_error = f"Не удалось снять экран/активное окно: {exc}"
+                finally:
+                    if overlay is not None:
+                        overlay.show_after_capture()
+                if capture_error:
+                    last_message = capture_error
+                    terminal_success = False
+                    steps.append("agent:capture_failed")
+                    break
                 if awaiting_progress and last_action_shot:
                     changed = await asyncio.to_thread(
                         _shots_significantly_different, last_action_shot, str(shot.path)
@@ -466,6 +509,25 @@ class SkydiveAgent:
                 summary = self._describe(act, action)
                 steps.append(f"agent:{act}")
                 log.info("Skydive step %d/%d: %s (%s)", step, self.max_steps, act, summary)
+
+                if act not in {"done", "fail", "point", "explain", "ask", "draw"} and (
+                    self.dry_run or self.guide_only
+                ):
+                    if self.guide_only:
+                        last_message = (
+                            f"Режим GUIDE: действие «{summary}» не выполнено — Агент только "
+                            "показывает. Для указания элемента нужен point/explain/draw."
+                        )
+                        steps.append("guide:preview")
+                    else:
+                        last_message = (
+                            f"Пробный режим (dry-run): я бы выполнил «{summary}». "
+                            "Действие НЕ выполнено."
+                        )
+                        steps.append("dry_run:preview")
+                    history.append(f"{step}. {summary} → предпросмотр (без выполнения)")
+                    terminal_success = True
+                    break
 
                 if act in {"done", "fail", "point", "explain", "ask", "draw"}:
                     if act == "done":
