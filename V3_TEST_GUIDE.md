@@ -1,6 +1,6 @@
 # Dekstor V3 Test — руководство тестовой версии
 
-Версия: **3.0.0-alpha.50**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
+Версия: **3.0.0-alpha.51**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
 
 ## Что уже есть в этой alpha
 
@@ -232,6 +232,12 @@
   - **Таймер 30 с:** по истечении диалог сам закрывается как «Отмена», `timed_out=True`; ожидание в фоновом потоке ограничено 40 с; подтверждение нельзя использовать повторно (каждый вызов создаёт новый request).
   - **Только локально:** V3-подтверждения идут через `_confirm_v3_local` и **не используют VK/MCP-канал** (`_remote_confirm`) — удалённая команда не может подтвердить удаление/закрытие; нужен физический клик владельца за ПК. Остальные (не-V3) подтверждения ведут себя как раньше.
   - В описание подтверждения close_app добавлено имя приложения/окна; file_delete уже показывает путь. 45 операторских тестов.
+- **alpha.51 — JSONL-журнал, read-only replay и MCP-сервер (идеи iCode Dive/Freefall):**
+  - Новый `operator/journal.py`: локальный append-only **JSONL-журнал** V3-задач: `task_start` (trace_id, режим, source, target, текст) → `task_result` (success, planner, action, latency_ms, steps, details) + `confirmation` (request_id, approved_once, timed_out). Каждый вызов получает новый trace_id; файлы по дате: `%LOCALAPPDATA%\Programs\DekstorV3Test\data\journal\YYYY-MM-DD.jsonl` (портативно; для исходников — `data_dir()/journal`).
+  - Хуки в `ui/controller.py`: `_maybe_run_v3_operator` пишет start/result (уважает `privacy.store_action_logs`), `_confirm_blocking` пишет подтверждения. Детали санитизируются (без base64/сырых байтов, длина ограничена).
+  - **Replay только читает:** `journal.replay_trace(trace_id)` возвращает записанные события/шаги; ничего не исполняет. CLI: `python -m dekstor_v2.operator.journal --summary | --tail 20 | --replay <trace_id>`.
+  - **MCP-сервер (stdio, JSON-RPC):** `operator/mcp_server.py`. Инструменты только чтения: `v3_status`, `v3_journal_tail(limit)`, `v3_replay(trace_id)`. `initialize`, `tools/list`, `tools/call`, `ping`; никаких команд/кликов/изменений файлов. Запуск: `python -c "import sys; sys.path.insert(0, r'…\\src'); from dekstor_v2.operator.mcp_server import main; raise SystemExit(main())"` (или `python -m dekstor_v2.operator.mcp_server` при рабочем PYTHONPATH). Живой тест stdio: initialize → tools/list → v3_status → v3_replay, exit 0.
+  - 46 операторских тестов. Инструменты записи/исполнения через MCP пока не добавлены — в плане следующий этап (через запущенное приложение и его локальное подтверждение).
 - Автотесты: **112 passed** (полный прогон после исправлений alpha.8).
 - Вживую:
   - DeepSeek-планировщик корректно определяет действия: `web_search_open_first`, `browser_search`, `browser_open_result`, `discord_toggle_mic off`, `youtube_first_video`, `tanks_launch_play`, `chat`, `unsupported` для выключения ПК.
@@ -268,6 +274,6 @@
 ## Файлы
 
 - План: `V3_TEST_VERSION_PLAN.md`.
-- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.50.exe`.
+- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.51.exe`.
 - Лог: `<папка установки>\data\logs\dekstor.log` (текущая тестовая установка — `.v3install\data\logs\dekstor.log`).
 - Конфиг: `<папка установки>\data\config.json`.

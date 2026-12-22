@@ -1651,12 +1651,39 @@ class AppController(QObject):
         if not cleaned:
             return False
         log.info("V3 operator request: %r (source=%s)", cleaned, source)
+        trace_id = ""
+        journal_mod = None
+        try:
+            from ..operator import journal as journal_mod
+
+            privacy = getattr(self.config, "privacy", None)
+            if getattr(privacy, "store_action_logs", True):
+                trace_id = journal_mod.new_trace_id()
+                journal_mod.record_task_start(
+                    cleaned, source=source, target=target, trace_id=trace_id,
+                    mode=str(getattr(getattr(self.config, "operator", None), "mode", "") or ""),
+                )
+                self._v3_trace_id = trace_id
+        except Exception:
+            log.debug("V3 journal task_start skipped", exc_info=True)
+            trace_id = ""
         result = await self.v3_operator.run(
             cleaned,
             target=target,
             source=source,
             confirm=getattr(self, "_confirm_v3_local", self._confirm_async),
         )
+        if trace_id and journal_mod is not None:
+            try:
+                journal_mod.record_task_result(
+                    result, trace_id=trace_id, source=source, text=cleaned, target=target,
+                )
+            except Exception:
+                log.debug("V3 journal task_result skipped", exc_info=True)
+            try:
+                self._v3_trace_id = ""
+            except Exception:
+                pass
         # Skill details often contain their own "message" key (Discord, Tanks,
         # local vision).  Pass them under ``data`` instead of splatting them
         # into ExecutionResult, where "message" is already a field.  Real user
@@ -2382,13 +2409,25 @@ class AppController(QObject):
     def _confirm_blocking(self, title: str, text: str) -> bool:
         request = ConfirmationRequest(title, text)
         self.confirm_requested.emit(title, text, request)
+        approved = False
         if not request.event.wait(CONFIRM_TIMEOUT_SECONDS + 10):
             log.warning("Confirmation timed out")
-            return False
-        if request.timed_out:
+        elif request.timed_out:
             log.info("Confirmation %s timed out after %s s", request.request_id, CONFIRM_TIMEOUT_SECONDS)
-            return False
-        return request.result
+        else:
+            approved = bool(request.result)
+        try:
+            privacy = getattr(self.config, "privacy", None)
+            if getattr(privacy, "store_action_logs", True):
+                from ..operator import journal as journal_mod
+
+                journal_mod.record_confirmation(
+                    title, text, request_id=request.request_id, approved=approved,
+                    timed_out=request.timed_out, trace_id=getattr(self, "_v3_trace_id", "") or "",
+                )
+        except Exception:
+            log.debug("V3 journal confirmation skipped", exc_info=True)
+        return approved
 
     def make_context(self) -> ActionContext:
         return ActionContext(

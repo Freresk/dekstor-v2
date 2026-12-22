@@ -1081,3 +1081,49 @@ def test_confirmation_pill_defaults_and_countdown():
     text = _confirmation_countdown_text("a1b2c3", 30)
     assert "Одноразовое подтверждение a1b2c3" in text and "30 с" in text
     assert "0 с" in _confirmation_countdown_text("a1b2c3", -5)
+
+
+def test_jsonl_journal_replay_and_mcp_readonly(monkeypatch, tmp_path):
+    import json
+
+    from dekstor_v2.operator import journal, mcp_server
+
+    monkeypatch.setenv("DEKSTOR_DATA_DIR", str(tmp_path))
+    trace = journal.record_task_start("открой сайт example.com", source="text", target="Chrome", mode="manage")
+    journal.record_task_result(
+        {"success": True, "message": "готово", "planner": "v3:instant", "action": "browser_open_url",
+         "latency_ms": 123, "steps": ["instant:browser_open_url"], "details": {"url": "https://example.com"}},
+        trace_id=trace, source="text", text="открой сайт example.com", target="Chrome",
+    )
+    journal.record_confirmation("Удалить", "путь", request_id="rq1", approved=False, timed_out=True, trace_id=trace)
+    files = list((tmp_path / "journal").glob("*.jsonl"))
+    assert files
+    lines = [json.loads(line) for line in files[0].read_text(encoding="utf-8").splitlines()]
+    assert [e["event"] for e in lines] == ["task_start", "task_result", "confirmation"]
+    replay = journal.replay_trace(trace)
+    assert replay["found"] and replay["readonly"] and replay["success"] is True
+    assert replay["steps"] == ["instant:browser_open_url"]
+    assert len(journal.read_recent(2)) == 2
+
+    init = mcp_server.handle_message({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test"}},
+    })
+    assert init["result"]["serverInfo"]["name"] == "dekstor-v3-journal"
+    assert mcp_server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+    tools = mcp_server.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    names = {tool["name"] for tool in tools["result"]["tools"]}
+    assert names == {"v3_status", "v3_journal_tail", "v3_replay"}
+    tail = mcp_server.handle_message({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "v3_journal_tail", "arguments": {"limit": 5}},
+    })
+    payload = json.loads(tail["result"]["content"][0]["text"])
+    assert payload["read_only"] is True and len(payload["events"]) >= 3
+    rep = mcp_server.handle_message({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "v3_replay", "arguments": {"trace_id": trace}},
+    })
+    assert json.loads(rep["result"]["content"][0]["text"])["trace_id"] == trace
+    bad = mcp_server.handle_message({"jsonrpc": "2.0", "id": 5, "method": "no/such"})
+    assert bad["error"]["code"] == -32601
