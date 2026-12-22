@@ -494,6 +494,40 @@ class V3Operator:
                 log.warning("Discord icon pixel state failed: %s", exc)
                 return None
 
+        def icon_center(shot_path: str | None, x: int, y: int) -> tuple[int, int]:
+            """Snap the VLM coordinate to the centroid of the actual icon pixels.
+
+            Cloud vision locates the mic icon ~10 px left of its centre in real
+            Discord screenshots (218 vs ~228); clicking that point lands on the
+            edge and does nothing.  Find the red/grey icon cluster in a small
+            box around the predicted point and use its centroid.
+            """
+            if not shot_path:
+                return x, y
+            try:
+                im = Image.open(shot_path).convert("RGB")
+                x0, y0 = max(0, x - 24), max(0, y - 18)
+                x1, y1 = min(im.width, x + 25), min(im.height, y + 19)
+                crop = im.crop((x0, y0, x1, y1))
+                px = crop.load()
+                sx = sy = n = 0
+                for yy in range(crop.height):
+                    for xx in range(crop.width):
+                        r, g, b = px[xx, yy]
+                        red = r > 110 and r > g + 35 and r > b + 35
+                        bright = max(r, g, b) > 125 and (max(r, g, b) - min(r, g, b)) < 55
+                        if red or bright:
+                            sx += x0 + xx
+                            sy += y0 + yy
+                            n += 1
+                if n >= 8:
+                    # Real Discord test: VLM said (218,681), icon pixels centre
+                    # (225,683) — the old click at 218 hit the icon's left edge.
+                    return int(round(sx / n)), int(round(sy / n))
+            except Exception as exc:
+                log.warning("Discord icon centroid refinement failed: %s", exc)
+            return x, y
+
         # Discord hides to tray when closed: reveal the existing window first
         # so the icon can be located, clicked and verified.
         try:
@@ -521,6 +555,11 @@ class V3Operator:
             }
         x = int(located["x"])
         y = int(located["y"])
+        rx, ry = icon_center(located.get("shot"), x, y)
+        log.info("Discord icon centroid refined (%s,%s) → (%s,%s)", x, y, rx, ry)
+        x, y = rx, ry
+        located = dict(located)
+        located["x"], located["y"] = x, y
         before = icon_muted(located.get("shot"), x, y)
         log.info(
             "Discord icon located at (%s,%s) geometry left=%s top=%s %sx%s; red-pixel muted=%s",

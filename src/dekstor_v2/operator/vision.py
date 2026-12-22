@@ -385,6 +385,25 @@ _KNOWN_APPS: dict[str, tuple[list[str], list[str]]] = {
 }
 
 
+async def _launch_via_windows_search(query: str) -> None:
+    """Launch via Win → type → Enter (shell/SearchHost context).
+
+    Real alpha.31 test: WINWORD.EXE started directly from V3 (low-integrity
+    process) shows «Word не удалось создать рабочий файл. Проверьте TEMP»,
+    while starting Word via Windows Search opens it cleanly (SearchHost runs
+    at normal integrity) — user's own suggestion.  Use this for Office apps.
+    """
+    from .desktop_input import send_key_combo, send_unicode_text
+
+    log.info("open_app: %r via Windows Search", query)
+    await asyncio.to_thread(send_key_combo, "win")
+    await asyncio.sleep(0.9)
+    await asyncio.to_thread(send_unicode_text, query)
+    await asyncio.sleep(1.2)
+    await asyncio.to_thread(send_key_combo, "enter")
+    await asyncio.sleep(2.0)
+
+
 async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
     """Open an application by known exe, desktop shortcut or Start Menu shortcut."""
     raw = (name or "").strip().strip('"')
@@ -459,28 +478,18 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
             # "Open any app": use Windows Search (Win → type → Enter) instead
             # of failing when there is no desktop/Start-menu shortcut.  This
             # also covers UWP apps (Параметры, Калькулятор, Магазин…).
-            from .desktop_input import send_key_combo, send_unicode_text
-
             log.info("open_app: no shortcut for %r — using Windows Search", raw)
-            await asyncio.to_thread(send_key_combo, "win")
-            await asyncio.sleep(0.9)
-            await asyncio.to_thread(send_unicode_text, raw)
-            await asyncio.sleep(1.2)
-            await asyncio.to_thread(send_key_combo, "enter")
-            await asyncio.sleep(2.0)
+            await _launch_via_windows_search(raw)
             keywords = [raw] + [a for a in aliases if a not in {raw}]
     else:
         try:
-            # Word/Excel create work files in the current directory too; the
-            # V3 install folder lives under a workspace with restrictive ACLs
-            # (DSH sandbox DENY delete-child), which caused Word's "не удалось
-            # создать рабочий файл. Проверьте переменную среды TEMP".  Launch
-            # apps with a clean per-user working directory.
-            if low in {"word", "ворд", "excel", "эксель", "notepad", "блокнот"}:
-                # ShellExecute — the same route as a manual Explorer/Start-menu
-                # launch.  Popen of WINWORD.EXE could still trigger Word's
-                # "не удалось создать рабочий файл… TEMP" on some sessions.
-                os.startfile(launch_target)  # type: ignore[attr-defined]
+            if low in {"word", "ворд", "excel", "эксель"}:
+                # Do NOT start WINWORD/EXCEL directly from V3: when V3 runs
+                # with low integrity (e.g. launched from our DSH test tools),
+                # Word inherits it and cannot create its work file (TEMP
+                # error).  Windows Search launches Office in the normal shell
+                # context — verified clean in alpha.31 live test.
+                await _launch_via_windows_search("Word" if "word" in low or "ворд" in low else "Excel")
             else:
                 subprocess.Popen([launch_target], cwd=str(Path.home()))
         except OSError as exc:
