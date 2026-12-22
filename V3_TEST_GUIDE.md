@@ -1,6 +1,6 @@
 # Dekstor V3 Test — руководство тестовой версии
 
-Версия: **3.0.0-alpha.53**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
+Версия: **3.0.0-alpha.54**. Это отдельная экспериментальная сборка; стабильная **Dekstor V2 2.13.0** не изменяется.
 
 ## Что уже есть в этой alpha
 
@@ -252,6 +252,7 @@
   - **private_capture — найден и исправлен баг:** при отправке команды через CUA активным становится окно Dekstor, и alpha.52 останавливалась с «Приватный режим: активное окно — Dekstor или не определено» (82 мс, `agent:capture_failed`). В alpha.53 при активном Dekstor приватный захват берёт **целевое окно**, зафиксированное при старте команды (`target`), и только если его нет — останавливается; добавлен лог `Skydive private capture: window=…`. Также исправлена ошибка `active` до присвоения в приватном блоке.
   - **alpha.53 — живой повтор private_capture (Medium):** активен `Dekstor V3 Test`, target `UIA Probe Window`; в логе `Skydive private capture: window='UIA Probe Window' (active='Dekstor V3 Test', target='UIA Probe Window')`; Агент выбрал `tool uia_click` по кнопке Test UIA (1302,695), заголовок стал «UIA Probe Window - clicked», success 4.1 с, steps `agent:tool`, `agent:done`. То есть private-режим снимает именно окно-цель, а не чат/весь экран. 48 тестов.
   - Живые тесты шли при idle >15 мин; после возвращения пользователя (YouTube, idle 27 с) UI-действия прекращены, тестовые окна закрыты, конфиг восстановлен (`mode=manage`, `private_capture=false`), V3 остановлена. Живой тест UIA в реальном Проводнике/Word/Steam, focus/repeat-guard и app notes в реальном Агенте остаются на следующий раз.
+- **alpha.54 — наблюдаемость контекста для живых проверок:** в каждом шаге Skydive логируется `Skydive context: app_note=<key|-> helper_hints=<N>` — видно, что локальная памятка приложения и подсказки decision-помощника реально попали в планирование. Полный набор тестов: **143 collected, exit 0** (из них 48 операторских). Это подготовка к живым проверкам app notes/decision и focus/repeat-guard; функциональность alpha.52 не менялась.
 - Автотесты: **112 passed** (полный прогон после исправлений alpha.8).
 - Вживую:
   - DeepSeek-планировщик корректно определяет действия: `web_search_open_first`, `browser_search`, `browser_open_result`, `discord_toggle_mic off`, `youtube_first_video`, `tanks_launch_play`, `chat`, `unsupported` для выключения ПК.
@@ -288,6 +289,6 @@
 ## Файлы
 
 - План: `V3_TEST_VERSION_PLAN.md`.
-- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.53.exe`.
+- Установщик: `installer\output\DekstorV3Test-Setup-3.0.0-alpha.54.exe`.
 - Лог: `<папка установки>\data\logs\dekstor.log` (текущая тестовая установка — `.v3install\data\logs\dekstor.log`).
 - Конфиг: `<папка установки>\data\config.json`.

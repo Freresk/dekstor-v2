@@ -502,6 +502,8 @@ class SkydiveAgent:
                     log.debug("Skydive UIA snapshot failed: %s", exc)
                     uia_text = ""
                 plan_extras = list(task_extras)
+                note_key = ""
+                note_text = ""
                 try:
                     from .appnotes import note_for_window
 
@@ -512,6 +514,7 @@ class SkydiveAgent:
                         )
                 except Exception as exc:
                     log.debug("Skydive app note unavailable: %s", exc)
+                helper_hints: list[str] = []
                 if self.decision_helper is not None:
                     try:
                         helper_hints = await self.decision_helper.advise(
@@ -524,6 +527,11 @@ class SkydiveAgent:
                             )
                     except Exception as exc:
                         log.debug("Skydive decision helper unavailable: %s", exc)
+                if note_text or helper_hints:
+                    log.info(
+                        "Skydive context: app_note=%s helper_hints=%d",
+                        note_key or "-", len(helper_hints),
+                    )
                 if overlay is not None:
                     overlay.set_status(f"Шаг {min(step, self.max_steps)}/{self.max_steps}: думаю…")
                 try:
