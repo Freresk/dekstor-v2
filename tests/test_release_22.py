@@ -9,7 +9,7 @@ def test_release_22_version_and_branding():
     import dekstor_v2
     from dekstor_v2 import constants
 
-    assert dekstor_v2.__version__ == "2.2.0-test.4"
+    assert dekstor_v2.__version__ == "2.2.0-test.5"
     assert constants.APP_NAME == "Dekstor 2.2 Test"
     assert constants.APP_SHORT_NAME == "Dekstor 2.2"
     # Internal identifiers must stay stable to keep existing test config/data.
@@ -110,3 +110,43 @@ def test_tanki_name_resolution_never_selects_most():
     # «Most Tanki» — другая игра Lesta (Tanki.Most.exe), не «Мир танков».
     for name in ("Most Tanki", "мост", "Lesta Game Center", "Tanki.Most"):
         assert _is_tanki_alias(name) is False, name
+
+
+def test_youtube_video_window_title_detection():
+    from dekstor_v2.operator.agent import _title_has_youtube_video
+
+    assert _title_has_youtube_video("Верните мамонта - YouTube - Google Chrome")
+    assert _title_has_youtube_video("(7) Новый ролик - YouTube - Google Chrome")
+    assert not _title_has_youtube_video("(7) YouTube - Google Chrome")
+    assert not _title_has_youtube_video("YouTube - Google Chrome")
+    assert not _title_has_youtube_video("Gmail - Google Chrome")
+
+
+def test_youtube_next_is_fast_instant_command():
+    from dekstor_v2.operator.instant import match_instant
+
+    for phrase in (
+        "включи следующее видео",
+        "открой следующее видео на ютубе",
+        "включи следующее видео в гугл хроме",
+        "давай следующее видео",
+        "следующее видео",
+    ):
+        cmd = match_instant(phrase)
+        assert cmd is not None and cmd.kind == "youtube_next_video", phrase
+    assert match_instant("открой ютуб").kind == "open_url"
+
+
+def test_youtube_ordinal_is_distinct_from_next():
+    from dekstor_v2.operator.instant import match_instant
+
+    assert match_instant("включи следующее видео").kind == "youtube_next_video"
+    for phrase, number in (
+        ("включи второе видео", 2),
+        ("открой второй ролик", 2),
+        ("включи 2-е видео на ютубе", 2),
+        ("включи третье видео", 3),
+    ):
+        cmd = match_instant(phrase)
+        assert cmd is not None and cmd.kind == "youtube_video_by_index", phrase
+        assert cmd.args.get("index") == number, phrase

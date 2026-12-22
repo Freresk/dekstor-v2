@@ -78,6 +78,43 @@ def match_instant(text: str) -> InstantCommand | None:
     if re.search(r"\b(?:и|затем|потом|после|когда|пока|если)\s+(?:открой|нажми|найди|создай|напиши|сохрани|перейди|кликни|дождись|запусти)\b", low):
         return None
 
+    # --- next YouTube video in the already-open user Chrome ----------------
+    # No model call: the tool sends Shift+N / clicks Next in the current
+    # Chrome YouTube window.  This avoids Agent's extra alt-tab/wait steps.
+    if re.match(
+        r"^(?:(?:включи|включить|открой|открыть|поставь|поставить|переключи|переключить|давай|дай)\s+)?"
+        r"(?:мне\s+)?(?:следующее|следующий|следующ\w*|next)\s+(?:видео|ролик)"
+        r"(?:\s+(?:на\s+|в\s+)?(?:ютубе?|youtube))?"
+        r"(?:\s+в\s+(?:гугл\s+)?хроме)?[.!?]*$",
+        low,
+    ):
+        return InstantCommand("youtube_next_video", {}, "Включить следующее видео в открытом YouTube")
+
+    # --- «включи второе видео»: порядковый выбор в текущем списке YouTube --
+    match = re.match(
+        r"^(?:(?:включи|включить|открой|открыть|поставь|поставить|переключи|переключить|давай|дай|запусти|запустить)\s+)?"
+        r"(?:мне\s+)?(?P<ord>втор\w*|2(?:-?(?:е|ое|ой|ый))?|трет\w*|3(?:-?(?:е|ье|ой|ий))?|"
+        r"четверт\w*|4(?:-?(?:е|ое|ый|ой))?|пят\w*|5(?:-?(?:е|ое|ый|ой))?)"
+        r"\s+(?:видео|видио|ролик)"
+        r"(?:\s+(?:на\s+|в\s+)?(?:ютубе?|youtube))?"
+        r"(?:\s+в\s+(?:гугл\s+)?хроме)?[.!?]*$",
+        low,
+    )
+    if match:
+        token = match.group("ord")
+        if token.startswith("втор") or token.startswith("2"):
+            number = 2
+        elif token.startswith("трет") or token.startswith("3"):
+            number = 3
+        elif token.startswith("четверт") or token.startswith("4"):
+            number = 4
+        else:
+            number = 5
+        return InstantCommand(
+            "youtube_video_by_index", {"index": number},
+            f"Включить видео №{number} в текущем списке YouTube",
+        )
+
     # --- scrolling -----------------------------------------------------
     match = re.match(
         r"^(?:прокрути|прокрутить|проскролль|проскроллить|скролл|scroll)\s*(вниз|вверх|down|up)?(?:\s+на\s+(\d+))?(?:\s+(\d+))?$",

@@ -137,7 +137,20 @@ def _wants_youtube_first_video(text: str) -> bool:
     return bool(re.search(r"(?:перв|1(?!\d)|одно|одно[её]|одну|одно[йе])", low))
 
 
-def _find_existing_chrome_window(exclude_pids: set[int]) -> tuple[int, str] | None:
+def _title_has_youtube_video(title: str) -> bool:
+    """True for a Chrome tab title like «Video name - YouTube - Google Chrome»."""
+    low = (title or "").casefold()
+    marker = re.search(r"(?:^|\s[-—–]\s+)(?:youtube|ютуб)(?:\s[-—–]\s+|$)", low)
+    if marker is None:
+        return False
+    head = low[:marker.start()]
+    head = re.sub(r"^\(\d+\)\s*", "", head).strip(" -—–•")
+    return bool(head) and head not in {"youtube", "ютуб", "google chrome"}
+
+
+def _find_existing_chrome_window(
+    exclude_pids: set[int], *, title_hints: tuple[str, ...] = ()
+) -> tuple[int, str] | None:
     """Find a visible Chrome/Yandex Browser window not owned by our browser."""
     try:
         import win32gui
@@ -158,11 +171,23 @@ def _find_existing_chrome_window(exclude_pids: set[int]) -> tuple[int, str] | No
             low = title.casefold()
             if not title or "dekstor" in low or "skydive" in low:
                 return
+            if title_hints and not any(hint in low for hint in title_hints):
+                return
             if not any(key in low for key in ("google chrome", "yandex browser", "яндекс.браузер", "yandex —", "yandex -")):
                 return
             _thread, pid = win32process.GetWindowThreadProcessId(hwnd)
             if int(pid) in exclude_pids:
                 return
+            # Exclude leftover windows from Dekstor's own managed Chrome
+            # profile (it has «browser-profile»/«DekstorV3Test» in cmdline).
+            try:
+                import psutil
+
+                cmdline = " ".join(psutil.Process(int(pid)).cmdline()).casefold()
+                if "browser-profile" in cmdline or "dekstorv3test" in cmdline:
+                    return
+            except Exception:
+                pass
             left, top, right, bottom = win32gui.GetWindowRect(hwnd)
             area = max(0, right - left) * max(0, bottom - top)
             iconic = bool(win32gui.IsIconic(hwnd))
@@ -317,6 +342,20 @@ class V3Operator:
                 except Exception:
                     pass
         return await asyncio.to_thread(_find_existing_chrome_window, exclude)
+
+    async def _find_external_youtube(self) -> tuple[int, str] | None:
+        """Find a visible/minimized user Chrome window with a YouTube tab."""
+        exclude: set[int] = set()
+        if self._browser is not None:
+            proc = getattr(self._browser, "_proc", None)
+            if proc is not None:
+                try:
+                    exclude.add(int(proc.pid))
+                except Exception:
+                    pass
+        return await asyncio.to_thread(
+            _find_existing_chrome_window, exclude, title_hints=("youtube",)
+        )
 
     def _effective_engine(self, engine: str = "") -> str:
         goal = (self._goal or "").casefold()
@@ -601,7 +640,167 @@ class V3Operator:
             found = await self._get_browser().youtube_first_video()
             message = f"Открыл первое видео на YouTube: «{found.get('video_title') or found.get('title')}» — {found.get('url')}"
             return True, message, dict(found), "youtube.first_video"
+        if action == "youtube_video_by_index":
+            # «Включи второе видео» is an ordinal choice in the current
+            # YouTube page, NOT autoplay-next.  Work in the user's Chrome
+            # window; never open a managed Chrome for this request.
+            try:
+                index = int(args.get("index") or 2)
+            except (TypeError, ValueError):
+                index = 2
+            index = max(2, min(index, 5))
+            existing_yt = None
+            try:
+                existing_yt = await self._find_external_youtube()
+            except Exception as exc:
+                log.warning("Existing Chrome YouTube detection failed: %s", exc)
+            if existing_yt is None:
+                raise OperatorVisionError(
+                    "В уже открытом Chrome не найдено окно YouTube. "
+                    "Открой YouTube и нужный список; новое окно Chrome не открываю."
+                )
+            hwnd, title = existing_yt
+            await asyncio.to_thread(_focus_window_hwnd, hwnd)
+            await asyncio.sleep(0.5)
+            try:
+                import win32gui
+
+                if int(win32gui.GetForegroundWindow() or 0) != int(hwnd):
+                    restored = await asyncio.to_thread(reveal_window, title)
+                    await asyncio.sleep(0.5)
+                    if restored is not None:
+                        hwnd, title = restored
+                if int(win32gui.GetForegroundWindow() or 0) != int(hwnd):
+                    raise OperatorVisionError(
+                        "Не удалось вывести окно YouTube на передний план; новое окно Chrome не открываю."
+                    )
+            except OperatorVisionError:
+                raise
+            except Exception:
+                pass
+            word = {2: "второе", 3: "третье", 4: "четвёртое", 5: "пятое"}.get(index, f"видео №{index}")
+            if _title_has_youtube_video(title):
+                where = "в вертикальном списке рекомендаций справа от видеоплеера"
+            else:
+                where = "в основной сетке видеокарточек на открытой странице YouTube"
+            description = (
+                f"{word} по счёту обычное видео {where} — не реклама, не Shorts и не плейлист. "
+                "Нажми на карточку этого видео, чтобы включить его в текущей вкладке."
+            )
+            try:
+                clicked = await self._existing_chrome_click(description, title, hwnd, wait=3.2)
+                nt = str(clicked.get("title") or "")
+            except Exception as exc:
+                log.warning("Existing Chrome YouTube ordinal click failed: %s", exc)
+                clicked = None
+                nt = ""
+            if nt and nt != title and "youtube" in nt.casefold():
+                return (
+                    True,
+                    f"Включил {word} видео в уже открытом YouTube (Chrome): «{nt}».",
+                    {"existing_chrome": True, "index": index, **clicked},
+                    "youtube.video_by_index.existing",
+                )
+            raise OperatorVisionError(
+                f"Не удалось включить {word} видео в уже открытом Chrome — "
+                "заголовок ролика не сменился. Новое окно Chrome не открываю."
+            )
         if action == "youtube_next_video":
+            # The user usually has YouTube open in their own Chrome.  Never
+            # launch the separate managed Chrome profile in that case: the
+            # old code did exactly that, opening a new Chrome/YouTube window
+            # instead of switching the video already on screen.
+            existing_yt = None
+            try:
+                existing_yt = await self._find_external_youtube()
+            except Exception as exc:
+                log.warning("Existing Chrome YouTube detection failed: %s", exc)
+            if existing_yt is not None:
+                hwnd, title = existing_yt
+                if not _title_has_youtube_video(title):
+                    raise OperatorVisionError(
+                        "В уже открытом Chrome не видно активного видео YouTube "
+                        f"(окно «{title}»). Переключись на вкладку с видео; новое окно Chrome не открываю."
+                    )
+                await asyncio.to_thread(_focus_window_hwnd, hwnd)
+                await asyncio.sleep(0.5)
+                try:
+                    import win32gui
+
+                    if int(win32gui.GetForegroundWindow() or 0) != int(hwnd):
+                        restored = await asyncio.to_thread(reveal_window, title)
+                        await asyncio.sleep(0.5)
+                        if restored is not None:
+                            hwnd, title = restored
+                    if int(win32gui.GetForegroundWindow() or 0) != int(hwnd):
+                        raise OperatorVisionError(
+                            "Не удалось вывести окно YouTube на передний план; новое окно Chrome не открываю."
+                        )
+                except OperatorVisionError:
+                    raise
+                except Exception:
+                    pass
+                # YouTube's native shortcut «Shift+N» switches to the next
+                # video inside the current tab.  No new tab/window.
+                await asyncio.to_thread(send_key_combo, "shift+n")
+                new_title = title
+                for _ in range(12):
+                    await asyncio.sleep(0.5)
+                    try:
+                        import win32gui
+
+                        new_title = str(win32gui.GetWindowText(hwnd) or title)
+                    except Exception:
+                        pass
+                    if new_title != title and "youtube" in new_title.casefold():
+                        break
+                if new_title != title and "youtube" in new_title.casefold():
+                    return (
+                        True,
+                        f"Включил следующее видео в уже открытом YouTube (Chrome): «{new_title}».",
+                        {
+                            "existing_chrome": True, "method": "shift+n",
+                            "hwnd": hwnd, "old_title": title, "title": new_title,
+                        },
+                        "youtube.next_video.existing",
+                    )
+                # Keyboard shortcut can be ignored if page focus is elsewhere.
+                # Fall back to clicking the player's Next button in the SAME
+                # existing window via CloudVision; never start managed Chrome.
+                try:
+                    clicked = await self._existing_chrome_click(
+                        "кнопка «Следующее видео» (Next) в нижней части видеоплеера YouTube, рядом со стрелкой воспроизведения",
+                        title, hwnd, wait=3.0,
+                    )
+                    nt = str(clicked.get("title") or "")
+                except Exception as exc:
+                    log.warning("Existing Chrome YouTube next click failed: %s", exc)
+                    clicked = None
+                    nt = ""
+                if nt and nt != title and "youtube" in nt.casefold():
+                    return (
+                        True,
+                        f"Включил следующее видео в уже открытом YouTube (Chrome): «{nt}».",
+                        {"existing_chrome": True, **clicked},
+                        "youtube.next_video.existing.vision",
+                    )
+                raise OperatorVisionError(
+                    "Не удалось переключить следующее видео в уже открытом Chrome — "
+                    "страница YouTube не сменилась. Новое окно Chrome не открываю."
+                )
+            # No user Chrome with YouTube on screen: only now use the managed
+            # profile.  If the user has Chrome open on another page, do not
+            # open a second browser window for them.
+            any_chrome = None
+            try:
+                any_chrome = await self._find_external_chrome()
+            except Exception:
+                pass
+            if any_chrome is not None:
+                raise OperatorVisionError(
+                    "В уже открытом Chrome не найдено окно с видео YouTube. "
+                    "Переключись на вкладку с видео; новое окно Chrome не открываю."
+                )
             found = await self._get_browser().youtube_next_video()
             message = f"Включил следующее видео: «{found.get('title') or ''}» — {found.get('url')}"
             return True, message, dict(found), "youtube.next_video"
@@ -1524,6 +1723,12 @@ class V3Operator:
                     return None
                 return _result(True, str(message), action, dict(details))
 
+            if kind in {"youtube_next_video", "youtube_video_by_index"}:
+                ok, message, details, _label = await self._execute(kind, args, confirm=confirm)
+                if not ok:
+                    return None
+                return _result(True, str(message), kind, dict(details))
+
             if kind == "uia_click":
                 from .uia import click_by_name
 
@@ -1547,6 +1752,10 @@ class V3Operator:
                 return _result(True, message, "uia_click", dict(found))
         except Exception as exc:
             log.info("V3 instant %s failed (%s); falling back to Agent", kind, exc)
+            if kind in {"youtube_next_video", "youtube_video_by_index"}:
+                # Do not fall back to Agent here: it must not open another
+                # Chrome window/tab because the existing one could not switch.
+                return _result(False, str(exc), kind)
             return None
         return None
 
