@@ -902,3 +902,27 @@ def test_file_tools_policy_and_paths():
             pass
         else:
             raise AssertionError(f"path should be blocked: {blocked}")
+
+
+def test_prompt_injection_floor_cards_and_progress_diff(tmp_path):
+    from PIL import Image, ImageDraw
+
+    from dekstor_v2.operator.skydive import _shots_significantly_different
+
+    card = evaluate_operator_action("type_text", description="4111 1111 1111 1111")
+    assert not card.allowed
+    key = evaluate_operator_action("type_text", description="-----BEGIN PRIVATE KEY-----\nabc")
+    assert not key.allowed
+    assert evaluate_operator_action("type_text", description="привет, это обычный текст").allowed
+
+    a = tmp_path / "a.png"
+    b = tmp_path / "b.png"
+    c = tmp_path / "c.png"
+    img = Image.new("RGB", (640, 360), "white")
+    img.save(a)
+    img.save(b)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([100, 100, 500, 300], fill="black")
+    img.save(c)
+    assert not _shots_significantly_different(str(a), str(b))
+    assert _shots_significantly_different(str(a), str(c))

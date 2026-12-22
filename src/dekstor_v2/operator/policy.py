@@ -83,6 +83,33 @@ _FORBIDDEN_KEYS = {
 }
 
 
+def _looks_like_payment_card(text: str) -> bool:
+    """Luhn-valid 13–19 digit card number in text (localdive-style guard)."""
+    import re
+
+    for match in re.finditer(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", text or ""):
+        digits = re.sub(r"\D", "", match.group(0))
+        if not 13 <= len(digits) <= 19:
+            continue
+        total = 0
+        parity = len(digits) % 2
+        for index, digit in enumerate(digits):
+            value = int(digit)
+            if index % 2 == parity:
+                value *= 2
+                if value > 9:
+                    value -= 9
+            total += value
+        if total % 10 == 0:
+            return True
+    return False
+
+
+def _looks_like_private_key(text: str) -> bool:
+    low = (text or "").lower()
+    return "private key" in low and ("-----begin" in low or "mnemonic" in low or "seed phrase" in low)
+
+
 @dataclass(frozen=True, slots=True)
 class PolicyDecision:
     allowed: bool
@@ -117,6 +144,22 @@ def evaluate_operator_action(
             reason="Действие относится к системным и недоступно ИИ.",
         )
     low_description = (description or "").casefold()
+    if name == "type_text":
+        # A prompt-injected page or model must never type payment/private-key
+        # material.  Real OpenSky/localdive projects enforce the same floor
+        # in code, independent of what the model claims is allowed.
+        if _looks_like_payment_card(low_description):
+            return PolicyDecision(
+                allowed=False,
+                action_class=ActionClass.FORBIDDEN,
+                reason="Текст похож на номер банковской карты — ИИ не вводит платёжные данные.",
+            )
+        if _looks_like_private_key(low_description):
+            return PolicyDecision(
+                allowed=False,
+                action_class=ActionClass.FORBIDDEN,
+                reason="Текст похож на приватный ключ/seed-фразу — ИИ не вводит секреты.",
+            )
     if name == "press_key":
         key = low_description.strip()
         if key in _FORBIDDEN_KEYS:
