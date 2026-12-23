@@ -72,7 +72,9 @@ def _parse_json_object(raw: str) -> dict[str, Any]:
                 return value
         except Exception:
             continue
-    raise OperatorVisionError("Vision-модель вернула не JSON.")
+    if not text:
+        raise OperatorVisionError("Модель вернула пустой ответ.")
+    raise OperatorVisionError("Модель вернула некорректный JSON.")
 
 
 def _focus_window(hwnd: int, *, strict: bool = False) -> None:
@@ -847,7 +849,7 @@ async def close_app_window(name: str) -> dict[str, Any]:
 class CloudVision:
     """DeepSeek-only visual grounding.  Uses deepseek-flash; no other model."""
 
-    def __init__(self, deepseek: Any, timeout: float = 45.0) -> None:
+    def __init__(self, deepseek: Any, timeout: float = 60.0) -> None:
         self.deepseek = deepseek
         self.timeout = timeout
 
@@ -869,12 +871,12 @@ class CloudVision:
             },
         ]
         answer = await asyncio.wait_for(
-            self.deepseek.complete(
-                messages,
-                model="deepseek-flash",
-                max_tokens=900,
-                response_format={"type": "json_object"},
-            ),
+                self.deepseek.complete(
+                    messages,
+                    model="deepseek-flash",
+                    max_tokens=2048,
+                    response_format={"type": "json_object"},
+                ),
             timeout=self.timeout,
         )
         return str(answer or "").strip()
@@ -902,7 +904,7 @@ class CloudVision:
         data: dict[str, Any] = {}
         last_error: Exception | None = None
         raw = ""
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 raw = await self._ask(shot, prompt)
                 data = _parse_json_object(raw)
@@ -915,8 +917,8 @@ class CloudVision:
                 except Exception:
                     pass
                 log.warning("Cloud vision locate attempt %d failed: %s", attempt + 1, exc)
-                if attempt == 0:
-                    await asyncio.sleep(0.4)
+                if attempt < 2:
+                    await asyncio.sleep(0.6 + 0.4 * attempt)
         if last_error is not None:
             raise OperatorVisionError(f"Облачное зрение: {last_error}") from last_error
         if not bool(data.get("found")):
@@ -966,7 +968,7 @@ class CloudVision:
         )
         last_error: Exception | None = None
         raw = ""
-        for attempt in range(2):
+        for attempt in range(3):
             try:
                 raw = await self._ask(shot, full_question)
                 return _parse_json_object(raw)
@@ -978,9 +980,11 @@ class CloudVision:
                     exc,
                     str(raw or "")[:200],
                 )
-                if attempt == 0:
-                    await asyncio.sleep(0.6)
-        raise OperatorVisionError(f"Vision вернула не JSON: {str(raw)[:200]}") from last_error
+                if attempt < 2:
+                    await asyncio.sleep(0.7 + 0.5 * attempt)
+        raise OperatorVisionError(
+            f"Модель вернула пустой или некорректный JSON: {str(raw)[:200]}"
+        ) from last_error
 
     async def click(self, description: str, window: str = "", *, double: bool = False) -> dict[str, Any]:
         located = await self.locate(description, window)

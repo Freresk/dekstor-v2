@@ -303,33 +303,95 @@ class DeepSeekClient:
         max_tokens: int = 16,
         response_format: dict | None = None,
     ) -> str:
-        """Non-streaming request used by the "test connection" button."""
+        """Non-streaming request used by the planner and vision tools.
+
+        ``deepseek-flash`` is a reasoning model: ``max_tokens`` covers both
+        hidden reasoning tokens and the final answer.  A modest budget (the
+        old 600–900) is sometimes consumed entirely by reasoning, producing
+        ``finish_reason="length"`` with **empty content**.  Callers then saw
+        "Vision-модель вернула не JSON." even though the request succeeded.
+        Retry such incomplete completions with a larger budget.  This is the
+        primary fix; retry loops in the planner still cover network/search
+        hiccups and malformed (non-empty) JSON.
+        """
         config = self._config()
         selected = model or config.ai.model
         key = self.api_key()
         base = (config.ai.api_base or DEFAULT_API_BASE).rstrip("/")
-        payload = {
-            "model": selected,
-            "messages": messages,
-            "stream": False,
-            "max_tokens": max_tokens,
-        }
-        if selected == "deepseek-chat":
-            payload["temperature"] = 0.0 if temperature is None else temperature
-        if response_format is not None:
-            payload["response_format"] = response_format
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-        timeout = httpx.Timeout(connect=10.0, read=15.0, write=15.0, pool=10.0)
+        timeout = httpx.Timeout(connect=10.0, read=35.0, write=15.0, pool=10.0)
+        initial = max(16, int(max_tokens))
+        budgets: list[int] = [initial]
+        while budgets[-1] < 4096 and len(budgets) < 4:
+            budgets.append(min(4096, max(budgets[-1] * 2, 1024)))
+        last_finish: str | None = None
+        last_reasoning = 0
+        last_content = ""
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(f"{base}/chat/completions", headers=headers, json=payload)
-                if response.status_code != 200:
-                    raise AIRequestError(_api_error_message(response.status_code, response.text))
-                data = response.json()
-                choices = data.get("choices") or []
-                if not choices:
-                    raise AIRequestError("DeepSeek вернул пустой ответ.")
-                return str((choices[0].get("message") or {}).get("content") or "")
+                for budget_index, budget in enumerate(budgets):
+                    payload: dict[str, Any] = {
+                        "model": selected,
+                        "messages": messages,
+                        "stream": False,
+                        "max_tokens": budget,
+                    }
+                    if selected == "deepseek-chat":
+                        payload["temperature"] = 0.0 if temperature is None else temperature
+                    if response_format is not None:
+                        payload["response_format"] = response_format
+                    response = await client.post(
+                        f"{base}/chat/completions", headers=headers, json=payload
+                    )
+                    if response.status_code != 200:
+                        raise AIRequestError(_api_error_message(response.status_code, response.text))
+                    data = response.json()
+                    choices = data.get("choices") or []
+                    if not choices:
+                        raise AIRequestError("DeepSeek вернул пустой ответ.")
+                    choice = choices[0] if isinstance(choices[0], dict) else {}
+                    message = choice.get("message") or {}
+                    content = str(message.get("content") or "")
+                    finish = choice.get("finish_reason")
+                    reasoning = str(message.get("reasoning_content") or "")
+                    last_finish = str(finish) if finish is not None else None
+                    last_reasoning = len(reasoning)
+                    last_content = content
+                    # JSON mode + finish_reason=length means the JSON was cut
+                    # off mid-object.  Empty content with length means all
+                    # tokens were spent on hidden reasoning.  Both are
+                    # incomplete, not valid answers.
+                    incomplete = (
+                        not content
+                        or (response_format is not None and str(finish) == "length")
+                    )
+                    if not incomplete:
+                        return content
+                    if budget_index + 1 < len(budgets):
+                        log.warning(
+                            "DeepSeek incomplete completion (finish=%s, content_chars=%d, "
+                            "reasoning_chars=%d, max_tokens=%d); retrying with max_tokens=%d",
+                            finish, len(content), len(reasoning), budget, budgets[budget_index + 1],
+                        )
+                        await asyncio.sleep(0.3 + 0.2 * budget_index)
+                        continue
+                    break
+            if not last_content:
+                hint = (
+                    " Модель израсходовала весь лимит токенов на рассуждение и не выдала ответ."
+                    if last_finish == "length" or last_reasoning
+                    else ""
+                )
+                raise AIRequestError(
+                    f"DeepSeek вернул пустой ответ (finish_reason={last_finish or '—'}, "
+                    f"max_tokens={budgets[-1]}).{hint}"
+                )
+            if response_format is not None and last_finish == "length":
+                raise AIRequestError(
+                    f"DeepSeek вернул обрезанный JSON (finish_reason=length, "
+                    f"max_tokens={budgets[-1]}, длина ответа={len(last_content)})."
+                )
+            return last_content
         except httpx.TimeoutException as exc:
             raise AIRequestError("DeepSeek не ответил вовремя.") from exc
         except httpx.HTTPError as exc:

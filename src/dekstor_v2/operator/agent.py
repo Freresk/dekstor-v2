@@ -577,7 +577,7 @@ class V3Operator:
         else:
             # DeepSeek-only and the planning part of explicit hybrid use DeepSeek.
             model = str(getattr(self._config().ai, "model", "") or "deepseek-chat")
-            raw = await self.deepseek.complete(messages, model=model, max_tokens=600)
+            raw = await self.deepseek.complete(messages, model=model, max_tokens=1536)
             planner = "v3:deepseek" if provider == "deepseek" else "v3:hybrid:deepseek"
         try:
             plan = parse_plan(raw)

@@ -377,16 +377,22 @@ class SkydiveAgent:
         ]
         raw = ""
         last_err: Exception | None = None
-        for attempt in range(2):
+        # A reasoning model occasionally returns an empty/truncated answer
+        # or malformed JSON.  Two quick attempts were not enough: live logs
+        # 22–24.12 had 16 tasks aborted with «Vision-модель вернула не JSON»
+        # where the raw response was empty.  More attempts + a larger token
+        # budget (reasoning tokens share max_tokens) make this rare.
+        attempts = 4
+        for attempt in range(attempts):
             try:
                 raw = await asyncio.wait_for(
                     self.deepseek.complete(
                         messages,
                         model="deepseek-flash",
-                        max_tokens=900,
+                        max_tokens=2048,
                         response_format={"type": "json_object"},
                     ),
-                    timeout=30.0,
+                    timeout=60.0,
                 )
                 data = _parse_json_object(str(raw or ""))
                 if not isinstance(data, dict) or not data.get("action"):
@@ -395,8 +401,8 @@ class SkydiveAgent:
             except Exception as exc:
                 last_err = exc
                 log.warning("Skydive plan attempt %d failed: %s (raw=%r)", attempt + 1, exc, str(raw or "")[:300])
-                if attempt == 0:
-                    await asyncio.sleep(0.4)
+                if attempt + 1 < attempts:
+                    await asyncio.sleep(0.6 + 0.6 * attempt)
         raise OperatorVisionError(f"Модель не вернула корректное действие: {last_err}")
 
     # ------------------------------------------------------------------ loop
