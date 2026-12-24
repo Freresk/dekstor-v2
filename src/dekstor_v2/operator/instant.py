@@ -179,6 +179,25 @@ def match_instant(text: str) -> InstantCommand | None:
                 f"Нажать «{name}» в окне «{window}»",
             )
 
+    # --- launch any installed Steam game ---------------------------------
+    # "открой через Steam кс2" / "запусти Project Zomboid в Steam".  The
+    # generic library lookup happens in _execute("steam_launch_game"); this
+    # matcher only recognizes the explicit Steam wording.
+    for pattern in (
+        r"^(?:открой|открыть|запусти|запустить|включи|включить|поиграй|поиграть)\s+"
+        r"(?:через\s+(?:стим(?:е)?|steam)|в\s+(?:стиме?|steam(?:е)?)|из\s+(?:стима?|steam(?:а)?))\s+(.+)$",
+        r"^(?:открой|открыть|запусти|запустить|включи|включить|поиграй|поиграть)\s+"
+        r"(.+?)\s+(?:через|из|в)\s+(?:стиме?|стима?|steam(?:е|а)?)$",
+    ):
+        match = re.match(pattern, low)
+        if match:
+            game_name = _clean(match.group(1))
+            if 1 <= len(game_name) <= 100:
+                return InstantCommand(
+                    "steam_launch_game", {"name": game_name},
+                    f"Запустить Steam-игру: {game_name}",
+                )
+
     # --- open a known application --------------------------------------
     match = re.match(r"^(?:открой|открыть|запусти|запустить|включи|включить|open)\s+(.+)$", low)
     if match:
@@ -186,6 +205,17 @@ def match_instant(text: str) -> InstantCommand | None:
         app = _OPEN_APP_ALIASES.get(candidate)
         if app:
             return InstantCommand("open_app", {"name": app}, f"Открыть {app}")
+        # Unknown "запусти <название>" — is it an installed Steam game?
+        try:
+            from .steam import find_installed_game
+
+            if find_installed_game(candidate) is not None:
+                return InstantCommand(
+                    "steam_launch_game", {"name": candidate},
+                    f"Запустить Steam-игру: {candidate}",
+                )
+        except Exception:
+            pass
 
     # --- open a website / URL ------------------------------------------
     match = re.match(

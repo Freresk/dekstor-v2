@@ -675,6 +675,25 @@ async def open_app_by_name(name: str, timeout: float = 25.0) -> dict[str, Any]:
     low0 = raw.casefold().replace("ё", "е")
     if _is_tanki_alias(raw):
         return await _open_tanki_game(raw, timeout=timeout)
+    # Any other installed Steam game (CS2, Project Zomboid, Wallpaper Engine,
+    # OBS Studio, …): resolve by its real Steam library manifest and launch via
+    # appid instead of opening Steam and hunting the game by eye.
+    if low0 not in {"steam", "стим"}:
+        try:
+            from .steam import find_installed_game, launch_steam_game
+
+            game = await asyncio.to_thread(find_installed_game, raw)
+            if game is not None:
+                launched = await asyncio.to_thread(launch_steam_game, game)
+                log.info("open_app: Steam game %r → appid=%s", game["name"], game["appid"])
+                return {
+                    "name": raw, "window": game["name"], "app": raw,
+                    "steam_game": game, "steam_launch": launched,
+                    "verification": "steam_launch_requested",
+                    "message": f"Steam: запускаю «{game['name']}» (AppID {game['appid']}).",
+                }
+        except Exception as exc:
+            log.debug("open_app: Steam game lookup for %r failed: %s", raw, exc)
     aliases: list[str] = []
     for group in (
         ("lesta", "lesta game center"),

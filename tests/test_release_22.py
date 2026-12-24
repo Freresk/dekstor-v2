@@ -9,7 +9,7 @@ def test_release_22_version_and_branding():
     import dekstor_v2
     from dekstor_v2 import constants
 
-    assert dekstor_v2.__version__ == "2.2.0-test.8"
+    assert dekstor_v2.__version__ == "2.2.0-test.9"
     assert constants.APP_NAME == "Dekstor 2.2 Test"
     assert constants.APP_SHORT_NAME == "Dekstor 2.2"
     # Internal identifiers must stay stable to keep existing test config/data.

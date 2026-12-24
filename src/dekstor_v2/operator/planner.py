@@ -15,6 +15,7 @@ PLAN_ACTIONS = {
     "sequence",
     "open_app",
     "close_app",
+    "steam_launch_game",
     "browser_search",
     "web_search_open_first",
     "browser_open_result",
@@ -59,6 +60,7 @@ SKILLS_PROMPT = """Доступные навыки (выбери РОВНО од
 - «включи/выключи первое видео» = youtube_first_video; «следующее» = youtube_next_video.
 - «выключи микрофон» = discord_toggle_mic state=off; «включи» = state=on; «переключи» = toggle.
 - «запусти танки и нажми кнопку играть» = tanks_launch_play.
+- «запусти/открой через Steam <игра>» = steam_launch_game {"name": "<название игры>"}; инструмент сам читает установленные игры Steam и запускает по AppID. Не открывай Steam и не ищи игру глазами.
 - Для видимых кнопок/иконок в произвольных окнах используй vision_click с точным описанием и, желательно, window (часть заголовка). Например: {"action":"vision_click","args":{"description":"иконка микрофона в левом нижнем углу","window":"Discord"}}. Это медленнее DOM/навыков, поэтому не выбирай vision_click, если подходит специализированный навык.
 - Для ввода текста в Word/Excel/Блокнот используй type_text {"text":"...","window":"Word"} (или "Excel"). Для Word/Excel это работает после того, как открыт пустой документ; если нужно сначала нажать «Пустой документ»/«Пустая книга», сначала верни vision_click.
 - Для плиток шаблонов Word/Excel используй vision_click с double=true: {"action":"vision_click","args":{"description":"плитка Новый документ","window":"Word","double":true}}.

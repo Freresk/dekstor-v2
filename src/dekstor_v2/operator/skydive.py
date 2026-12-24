@@ -157,7 +157,7 @@ _DIRECT_TOOL_ACTIONS = {
     "file_copy", "file_delete", "browser_search", "web_search_open_first",
     "browser_open_result", "browser_open_url", "youtube_first_video",
     "youtube_next_video", "discord_toggle_mic", "discord_toggle_deafen",
-    "close_app", "type_text", "press_key", "vision_click", "uia_click",
+    "close_app", "steam_launch_game", "type_text", "press_key", "vision_click", "uia_click",
 }
 
 
@@ -282,11 +282,12 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 - **Написать человеку** (Discord/VK/Telegram/почта): открой приложение или чат, найди контакт, введи текст и отправь; отправка сообщений разрешена без подтверждения. Не отправляй массовые рассылки и не пиши незнакомым без указания в задаче.
 - **Проводник и файлы:** работай в Проводнике через `open_app` name «Проводник» или `tool explorer_open` с path. `tool file_list` path — посмотреть содержимое папки; `tool file_copy` с source и destination — копировать/вставить (если destination — папка, копия ляжет внутрь; при совпадении имени получит « (копия)»). `tool file_delete` path — удалить **только с подтверждением пользователя** (объект уходит в Корзину, это восстановимо); НЕ нажимай удаление через vision_click/клавишу Delete. Не трогай системные/защищённые папки (Windows, Program Files, AppData, DSH-воркспейс, установка V3).
 - **Steam:** запускай/показывай через `tool open_app` name «Steam»; в окне Steam работай через `vision_click` (например «Библиотека», «Играть»).
+- **Игры Steam (любые установленные):** если просят «запусти/открой через Steam <игра>» — используй `tool steam_launch_game` с `name` = название игры из просьбы. Он сам читает библиотеку Steam и запускает игру по AppID (CS2, Project Zomboid, Wallpaper Engine, OBS Studio и любые другие установленные). НЕ открывай Steam и не ищи игру глазами; не выдумывай AppID. Если игры нет в библиотеке — инструмент вернёт список доступных.
 - **Запрещено (необратимое):** оплата/перевод/покупки, ввод банковских данных и паролей, удаление файлов/сообщений, установка/удаление программ, сброс/очистка, форматирование, выключение/перезагрузка ПК, изменение безопасности/прав, UAC/regedit/терминал. Если задача требует такого — верни fail с объяснением, не пытайся обойти.
 - Кликай только по элементам, которые реально видишь на скриншоте. Если нужное окно свёрнуто/закрыто — открой его через tool open_app или видимую иконку на панели задач; не кликай по координатам невидимого ярлыка. Если два клика по одному месту не дали эффекта — не повторяй: для Discord попробуй key ctrl+shift+m, иначе верни fail.
 - Перед вводом текста сначала кликни в нужное поле; после ввода не нажимай Enter, если это не требуется.
 - Для отправки сообщений/удаления/оплаты/опасных действий система сама спросит подтверждение; описывай действие в description.
-- У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот/Проводник/Steam; при просьбе написать сам создаст документ), save_file (сохранить документ Word/Excel по полному пути), wait_for_window (ждать появления окна/игры до 180 с, не расходуя лимит шагов), explorer_open, file_list, file_copy, file_delete (с подтверждением, в Корзину), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, type_text, press_key, vision_click, uia_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
+- У тебя есть быстрые инструменты для типовых задач: open_app (открыть Word/Excel/Блокнот/Проводник/Steam; при просьбе написать сам создаст документ), save_file (сохранить документ Word/Excel по полному пути), wait_for_window (ждать появления окна/игры до 180 с, не расходуя лимит шагов), explorer_open, file_list, file_copy, file_delete (с подтверждением, в Корзину), browser_search/web_search_open_first/browser_open_result/browser_open_url, youtube_first_video, discord_toggle_mic/discord_toggle_deafen, close_app, steam_launch_game, type_text, press_key, vision_click, uia_click. Используй tool для них; для всего остального — низкоуровневые click/type/key/scroll/drag.
 - Если приложение ещё открывается — верни wait 1–2 секунды и посмотри снова.
 - После успешного ввода текста не исправляй регистр/мелкие детали без просьбы — сразу верни done, чтобы не тратить шаги.
 - Для сохранения Word/Excel используй **`tool save_file`** с `path` (полный путь, например `C:\\Users\\PC\\OneDrive\\Desktop\\name.docx` или `.xlsx` — это видимый рабочий стол на этом ПК; старый `C:\\Users\\PC\\Desktop` инструмент сам перенаправит): инструмент сам нажмёт F12, введёт путь и проверит файл. НЕ кликай вручную по диалогу «Сохранить как»; после успешного save_file сразу done. Если save_file недоступен — key ctrl+s, затем полный путь в поле имени и Enter.
@@ -307,13 +308,14 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 {{"action":"draw","points":[[100,200],[300,250],[500,200]],"note":"Стрелка/схема"}}
 {{"action":"explain","text":"..."}}
 {{"action":"ask","question":"..."}}
-{{"action":"tool","name":"open_app|save_file|wait_for_window|explorer_open|file_list|file_copy|file_delete|browser_search|web_search_open_first|browser_open_result|browser_open_url|youtube_first_video|youtube_next_video|discord_toggle_mic|discord_toggle_deafen|close_app|type_text|press_key|vision_click|uia_click","args":{{...}},"description":"что делаешь"}}
+{{"action":"tool","name":"open_app|save_file|wait_for_window|explorer_open|file_list|file_copy|file_delete|browser_search|web_search_open_first|browser_open_result|browser_open_url|youtube_first_video|youtube_next_video|discord_toggle_mic|discord_toggle_deafen|close_app|steam_launch_game|type_text|press_key|vision_click|uia_click","args":{{...}},"description":"что делаешь"}}
 {{"action":"done","summary":"..."}}
 {{"action":"fail","reason":"..."}}
 
 Примеры tool (всегда клади параметры внутрь "args"):
 {{"action":"tool","name":"open_app","args":{{"name":"Word"}},"description":"Открыть Word"}}
 {{"action":"tool","name":"uia_click","args":{{"name":"Сохранить","window":"Документ1 - Word"}},"description":"Нажать кнопку Сохранить по UIA"}}
+{{"action":"tool","name":"steam_launch_game","args":{{"name":"Counter-Strike 2"}},"description":"Запустить игру CS2 через библиотеку Steam"}}
 {{"action":"tool","name":"save_file","args":{{"path":"C:\\Users\\PC\\OneDrive\\Desktop\\report.docx"}},"description":"Сохранить документ Word"}}
 {{"action":"tool","name":"browser_search","args":{{"query":"погода Москва"}},"description":"Найти в Google"}}
 {{"action":"tool","name":"discord_toggle_mic","args":{{"state":"off"}},"description":"Выключить микрофон в Discord"}}
@@ -1251,7 +1253,13 @@ class SkydiveAgent:
                     return value
             return None
 
-        if tool_name == "open_app":
+        if tool_name == "steam_launch_game":
+            name = pick("name", "game", "title", "app", "query")
+            if not name and desc:
+                name = desc
+            if name:
+                out["name"] = str(name)
+        elif tool_name == "open_app":
             name = pick("name", "app", "application", "target", "title")
             if not name:
                 for candidate in ("word", "excel", "notepad", "блокнот", "калькулятор", "discord", "chrome"):

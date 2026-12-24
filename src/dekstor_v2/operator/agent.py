@@ -1168,6 +1168,32 @@ class V3Operator:
             )
             log.info("V3 uia_click: %r in %r → %s", name, found.get("window"), found)
             return True, message, dict(found), "uia.click"
+        if action == "steam_launch_game":
+            from .steam import (
+                _steam_root,
+                available_games_text,
+                find_installed_game,
+                launch_steam_game,
+                list_installed_games,
+            )
+
+            name = str(args.get("name") or args.get("game") or args.get("title") or args.get("query") or "").strip()
+            if not name:
+                raise OperatorVisionError("Не указано название игры Steam.")
+            games = await asyncio.to_thread(list_installed_games)
+            game = await asyncio.to_thread(find_installed_game, name, games)
+            if game is None:
+                raise OperatorVisionError(
+                    f"Установленная игра Steam «{name}» не найдена. "
+                    f"Доступные: {available_games_text()}."
+                )
+            launched = await asyncio.to_thread(launch_steam_game, game)
+            message = (
+                f"Запускаю через Steam игру «{game['name']}» (AppID {game['appid']}). "
+                "Steam принял команду запуска; загрузка игры может занять несколько секунд."
+            )
+            log.info("V3 steam_launch_game: %r → %r appid=%s", name, game["name"], game["appid"])
+            return True, message, dict(launched), "steam.game"
         if action == "open_app":
             name = str(args.get("name") or "").strip()
             if not name:
@@ -1836,11 +1862,12 @@ class V3Operator:
                 await asyncio.sleep(0.35)
                 return _result(True, f"{summary} — в окне «{found_key[1]}».", "press_key", {"key": key, "window": found_key[1]})
 
-            if kind in {"open_app", "open_url", "browser_search"}:
+            if kind in {"open_app", "open_url", "browser_search", "steam_launch_game"}:
                 action = {
                     "open_app": "open_app",
                     "open_url": "browser_open_url",
                     "browser_search": "browser_search",
+                    "steam_launch_game": "steam_launch_game",
                 }[kind]
                 ok, message, details, _label = await self._execute(action, args, confirm=confirm)
                 if not ok:
@@ -1876,9 +1903,10 @@ class V3Operator:
                 return _result(True, message, "uia_click", dict(found))
         except Exception as exc:
             log.info("V3 instant %s failed (%s); falling back to Agent", kind, exc)
-            if kind in {"youtube_next_video", "youtube_video_by_index"}:
+            if kind in {"youtube_next_video", "youtube_video_by_index", "steam_launch_game"}:
                 # Do not fall back to Agent here: it must not open another
-                # Chrome window/tab because the existing one could not switch.
+                # Chrome window/tab, or blindly click Steam because the game
+                # was not found in the installed library.
                 return _result(False, str(exc), kind)
             return None
         return None
