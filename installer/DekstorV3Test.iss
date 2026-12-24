@@ -1,6 +1,6 @@
 ; Inno Setup 6 installer for Dekstor 2.2 Test (per-user, no admin required)
 #define MyAppName "Dekstor 2.2 Test"
-#define MyAppVersion "2.2.0-test.7"
+#define MyAppVersion "2.2.0-test.8"
 #define MyAppPublisher "Dekstor"
 #define MyAppExeName "DekstorV3Test.exe"
 #define MyAppId "{{6C7A6E58-814E-4B23-9D4D-410EC87A9959}"
@@ -27,7 +27,7 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 AppMutex=DekstorV3Test.SingleInstance
-VersionInfoVersion=2.2.0.7
+VersionInfoVersion=2.2.0.8
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Установщик Dekstor 2.2 Test
 VersionInfoProductName={#MyAppName}

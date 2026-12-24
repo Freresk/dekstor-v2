@@ -1,1 +1,1 @@
-bdab106a9942253319ca0e7075f8bd5c58b4687b7b9d56bbcfe680880785c9e1  Dekstor-2.2.0-test.7-Setup.exe
+c7ee98a030c097f5d68210284c6c7c88e92c1cf81698d4dd50ed010bef84d3e1  Dekstor-2.2.0-test.8-Setup.exe

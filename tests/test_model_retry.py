@@ -135,3 +135,71 @@ def test_parse_json_error_distinguishes_empty_from_malformed():
         _parse_json_object("")
     with pytest.raises(OperatorVisionError, match="некорректный JSON"):
         _parse_json_object("not-json")
+
+
+def test_skydive_canonicalizes_local_model_tool_names():
+    from dekstor_v2.operator.skydive import _canonical_tool_name
+
+    for raw in (
+        "uia_click", "tool uia_click", "Tool: uia_click", "tools.uia_click",
+        "tool_uia_click", "tool-call: uia-click", "уia_click",
+    ):
+        # The Cyrillic-у variant is intentionally not a tool; only Latin names count.
+        if raw.startswith("у"):
+            assert _canonical_tool_name(raw) is None
+        else:
+            assert _canonical_tool_name(raw) == "uia_click", raw
+    assert _canonical_tool_name("open_app") == "open_app"
+    assert _canonical_tool_name("call: uia_click") == "uia_click"
+    assert _canonical_tool_name("tool") is None
+    assert _canonical_tool_name("tool nonsense") is None
+    assert _canonical_tool_name("done") is None
+
+
+def test_local_model_glued_action_tool_uia_click_is_executed(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from dekstor_v2.operator import skydive as sk
+
+    shot = SimpleNamespace(path="fake-shot.png", width=1920, height=1080, left=0, top=0)
+    monkeypatch.setattr(sk, "capture_full_screen", lambda **k: shot)
+    monkeypatch.setattr(sk, "active_window_title", lambda: "Steam")
+    monkeypatch.setattr(sk, "cursor_pos", lambda: (0, 0))
+    monkeypatch.setattr(sk, "_shots_significantly_different", lambda a, b: True)
+
+    class LocalGemma:
+        def __init__(self):
+            self.calls = 0
+
+        async def attachment_blocks(self, paths):
+            return ([{"type": "text", "text": "shot"}], [])
+
+        async def complete(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                # Exact malformed shape seen live 24.12 15:32 with provider=local.
+                return json.dumps({
+                    "action": "tool uia_click",
+                    "name": "Список желаемого 7",
+                    "window": "Steam",
+                    "description": "Открыть Steam",
+                })
+            return '{"action":"done","summary":"готово"}'
+
+    seen = []
+
+    async def tool_executor(name, args):
+        seen.append((name, dict(args)))
+        return True, "Нажал через UI Automation."
+
+    agent = sk.SkydiveAgent(
+        LocalGemma(), show_overlay=False, tool_executor=tool_executor,
+        max_steps=4, action_speed="fast",
+    )
+    data = asyncio.run(agent.run("нажми пункт Steam"))
+    assert data["success"] is True, data
+    assert seen and seen[0][0] == "uia_click", seen
+    assert seen[0][1].get("name") == "Список желаемого 7", seen
+    assert "agent:tool" in data["steps"]
+    assert "неизвестное действие" not in data["message"].casefold()

@@ -1,4 +1,24 @@
-# Dekstor 2.2 — отчёт о тестировании (2.2.0-test.7)
+# Dekstor 2.2 — отчёт о тестировании (2.2.0-test.8)
+
+## 2.2.0-test.8 — «tool uia_click вернул ошибку выполнения» на локальной модели (24.12.2026)
+
+Жалоба: при `operator.provider=local` (`gemma4:e2b`) команда «зайкрой танки и открой через стим кс2» завершилась «tool uia_click вернул ошибку выполнения. Проверьте, что элемент существует и доступен».
+
+Разбор лога 15:32:
+- step 1 `open_app` Steam — успешно; step 2 `tool uia_click` → UIA нажал link «Список желаемого 7» в Steam — **успешно**; это не ошибка UIA;
+- step 3 в логе: `Skydive step 3/16: tool uia_click (tool uia_click)`, затем `Неизвестное действие агента: tool uia_click`, `steps=['agent:tool','agent:tool','agent:tool uia_click','agent:fail']`;
+- локальная gemma4:e2b вернула верхнеуровневое действие, склеив обёртку и имя: `{"action":"tool uia_click", ...}` вместо `{"action":"tool","name":"uia_click",...}`. Наш нормализатор понимал только `action="uia_click"` или `action="tool", name="uia_click"`; склеенный вариант попадал в `_execute` как неизвестное действие. Затем сама локальная модель на шаге 4 вернула `fail` с фразой про «tool uia_click вернул ошибку…» — пользователь увидел именно её.
+- В логе за 24.12 это единственный финальный отказ такого вида; он связан с форматом ответа слабой локальной модели, а не с существованием элемента или доступностью UIA.
+
+Исправлено:
+- `_canonical_tool_name` распознаёт `uia_click`, `tool uia_click`, `tool: uia_click`, `tools.uia_click`, `tool_uia_click`, `tool-call: uia-click`, `инструмент uia_click`, а также `action="tool"` с `name="tool uia_click"`; для всех этих форм выполняется тот же `uia_click`;
+- для `{"action":"tool","name":"tool",...}` поддержан вложенный `args.tool/args.tool_name/args.action`;
+- в системную подсказку Skydive добавлено явное правило: `action` — только имя действия; не писать `"action":"tool uia_click"`, а для UIA использовать `{"action":"tool","name":"uia_click","args":{...}}`;
+- тесты `test_skydive_canonicalizes_local_model_tool_names` и `test_local_model_glued_action_tool_uia_click_is_executed`: точная наблюдённая форма `tool uia_click` с верхнеуровневыми name/window доходит до `tool_executor` как `uia_click`, без «неизвестного действия».
+
+Ограничение: это устраняет конкретную ошибку формата. Качество локальной `gemma4:e2b` на длинных цепочках остаётся ниже DeepSeek: она может нажать не тот элемент или выбрать неверный следующий шаг (в этом же логе шаг 2 нажал «Список желаемого 7» вместо запуска CS2). Для сложных задач надёжнее DeepSeek; локальную модель стоит использовать для коротких команд/повторов.
+
+Итог: **162 теста, exit 0**. Установщик `Dekstor-2.2.0-test.8-Setup.exe`, SHA-256 `c7ee98a030c097f5d68210284c6c7c88e92c1cf81698d4dd50ed010bef84d3e1`. Установлено и запущено: V3 2.2.0-test.8 (PID 15364), конфигурация сохранена: ai=ollama, operator=local, remote=True; VK remote подключён.
 
 ## 2.2.0-test.7 — «Vision-модель вернула не JSON»: причина и лечение (24.12.2026)
 

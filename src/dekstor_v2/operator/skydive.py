@@ -161,6 +161,34 @@ _DIRECT_TOOL_ACTIONS = {
 }
 
 
+def _canonical_tool_name(raw: str) -> str | None:
+    """Recognise tool names even when a local model glues a wrapper to them.
+
+    Live 24.12 (operator.provider=local, gemma4:e2b): after a successful
+    uia_click the next plan used ``{"action":"tool uia_click", ...}``; the
+    engine treated the whole string as an unknown action and returned
+    «Неизвестное действие агента: tool uia_click».  Also accept
+    ``tool: uia_click``, ``tools.uia_click``, ``tool_uia_click``,
+    ``uia-click``, ``tool_call: uia_click`` and name variants in the
+    regular ``action=tool`` wrapper.
+    """
+    value = " ".join(str(raw or "").strip().casefold().split()).strip("`'\"")
+    if not value:
+        return None
+    if value in _DIRECT_TOOL_ACTIONS:
+        return value
+    cleaned = re.sub(r"\([^)]*\)\s*$", "", value).strip()
+    prefix = r"(?:tools?|tool[\s_-]?call|function[\s_-]?call|functions?|call|invoke|run|use|используй|инструмент)"
+    for _ in range(2):
+        cleaned = re.sub(rf"^{prefix}(?:[\s:./_-]+)", "", cleaned).strip()
+    compact = re.sub(r"[\s:./-]+", "_", cleaned).strip("_")
+    if compact in _DIRECT_TOOL_ACTIONS:
+        return compact
+    if compact.endswith("_tool") and compact[:-5] in _DIRECT_TOOL_ACTIONS:
+        return compact[:-5]
+    return None
+
+
 def _focus_allows_input(act: str, keys: str, planned: str, current: str) -> bool:
     """Refuse typing/ordinary keys when focus changed or is on Dekstor itself."""
     if act not in {"type", "key"}:
@@ -289,6 +317,7 @@ _SYSTEM_PROMPT = """Ты — Skydive-агент Dekstor для Windows. Ты в�
 {{"action":"tool","name":"save_file","args":{{"path":"C:\\Users\\PC\\OneDrive\\Desktop\\report.docx"}},"description":"Сохранить документ Word"}}
 {{"action":"tool","name":"browser_search","args":{{"query":"погода Москва"}},"description":"Найти в Google"}}
 {{"action":"tool","name":"discord_toggle_mic","args":{{"state":"off"}},"description":"Выключить микрофон в Discord"}}
+ВАЖНО: поле action — только имя действия. НЕ пиши `"action":"tool uia_click"` и не склеивай слово tool с именем инструмента. Для uia_click всегда ровно так: {{"action":"tool","name":"uia_click","args":{{"name":"Точное имя элемента из UIA-элементов","window":"Окно - приложение"}},"description":"что делаешь"}}.
 {{"action":"tool","name":"type_text","args":{{"text":"привет","window":"Word"}},"description":"Ввести текст в Word"}}
 
 Координаты — пиксели изображения. Размер изображения: {width}×{height}.
@@ -616,21 +645,24 @@ class SkydiveAgent:
                     last_message = f"Не удалось получить действие: {exc}"
                     steps.append("agent:plan_failed")
                     break
-                act = str(action.get("action") or "").strip().casefold()
-                if act in _DIRECT_TOOL_ACTIONS:
-                    # Some models (notably local gemma) emit a tool name as the
-                    # top-level action: {"action":"uia_click","name":"Test UIA",...}.
-                    # Normalize it to the documented tool wrapper instead of
-                    # failing with "Неизвестное действие агента".
+                raw_act = str(action.get("action") or "").strip().casefold()
+                act = raw_act
+                canonical_act = _canonical_tool_name(raw_act)
+                if canonical_act is not None:
+                    # Local gemma emits tool names directly and sometimes glues
+                    # the wrapper to the name: "uia_click", "tool uia_click",
+                    # "tools.uia_click" etc.  All are the same uia_click tool.
                     direct_args = action.get("args")
+                    if not isinstance(direct_args, dict):
+                        direct_args = action.get("arguments")
                     if not isinstance(direct_args, dict):
                         direct_args = {
                             key: value for key, value in action.items()
                             if key not in {"action", "description", "type"}
                         }
                     action = {
-                        "action": "tool", "name": act, "args": dict(direct_args),
-                        "description": str(action.get("description") or act),
+                        "action": "tool", "name": canonical_act, "args": dict(direct_args),
+                        "description": str(action.get("description") or raw_act),
                     }
                     act = "tool"
                 act = {
@@ -740,11 +772,25 @@ class SkydiveAgent:
                     break
 
                 if act == "tool":
-                    tool_name = str(action.get("name") or "").strip().casefold()
+                    raw_tool_name = str(action.get("name") or "").strip().casefold()
+                    tool_name = _canonical_tool_name(raw_tool_name) or raw_tool_name
                     raw_tool_args = action.get("args")
                     if not isinstance(raw_tool_args, dict):
                         raw_tool_args = action.get("arguments")
                     tool_args = raw_tool_args if isinstance(raw_tool_args, dict) else {}
+                    if tool_name in {"tool", "tools", "tool_call", "function", "call"}:
+                        # {"action":"tool","name":"tool","args":{"tool":"uia_click",...}}
+                        nested_name = _canonical_tool_name(
+                            str(tool_args.get("tool") or tool_args.get("tool_name") or tool_args.get("action") or "")
+                        )
+                        if nested_name:
+                            tool_name = nested_name
+                            tool_args = {
+                                key: value for key, value in tool_args.items()
+                                if key not in {"tool", "tool_name", "action"}
+                            }
+                    if tool_name != raw_tool_name:
+                        log.info("Skydive: normalized tool name %r → %r", raw_tool_name, tool_name)
                     tool_args = self._normalize_tool_args(tool_name, dict(tool_args), action, active)
                     tool_click_sig = _click_signature("tool", action, tool_name, tool_args)
                     if tool_click_sig and tool_click_sig in blocked_clicks:
